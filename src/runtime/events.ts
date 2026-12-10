@@ -19,6 +19,7 @@ type ServerEventMap = {
   playerJoining: [source: number, oldSource: number];
   playerDropped: [source: number, reason: string];
   onResourceStop: [resource: string];
+  entityRemoved: [entity: number];
 };
 
 type Handler<A extends unknown[]> = (...args: A) => void | Promise<void>;
@@ -33,6 +34,7 @@ const MAP: { [K in keyof ServerEventMap]: (...raw: any[]) => ServerEventMap[K] }
   playerJoining: (oldSource: string) => [Number(source), Number(oldSource)],
   playerDropped: (reason: string) => [Number(source), String(reason)],
   onResourceStop: (resource: string) => [String(resource)],
+  entityRemoved: (entity: number) => [Number(entity)],
 };
 
 const handlers = new Map<keyof ServerEventMap, Set<Handler<any>>>();

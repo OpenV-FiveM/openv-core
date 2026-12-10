@@ -35,6 +35,8 @@ const CHANNEL_OF: Partial<Record<TelemetryEventName, DiscordChannel>> = {
   'session:started': 'connection',
   'session:ended': 'connection',
   'rpc:rejected': 'security',
+  'state:reverted': 'security',
+  'state:refused': 'security',
 };
 
 export interface RecordInput {

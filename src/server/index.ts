@@ -5,4 +5,6 @@ import './session/controllers/commands.ts';
 import './session/controllers/lifecycle.ts';
 import './rpc/controllers/ping.ts';
 import './telemetry/controllers/client-errors.ts';
+import './state/controllers/lifecycle.ts';
+import './state/controllers/commands.ts';
 import './boot/controllers/boot.ts';
