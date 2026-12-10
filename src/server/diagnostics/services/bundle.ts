@@ -9,7 +9,7 @@ import { runDoctor } from '../../doctor/services/doctor.ts';
 const SELF = GetCurrentResourceName();
 const LIMIT = 50;
 
-function resources() {
+export function resources() {
   const out: { name: string; state: string; version: string }[] = [];
   for (let i = 0; i < GetNumResources(); i++) {
     const name = GetResourceByFindIndex(i);

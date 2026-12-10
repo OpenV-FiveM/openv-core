@@ -23,3 +23,21 @@ RegisterCommand(
   },
   false,
 );
+
+// F8: `bug <what happened>`. The server stores a snapshot and answers the number to give to staff.
+RegisterCommand(
+  KERNEL_COMMANDS.bug,
+  async (_source: number, args: string[]) => {
+    const description = args.join(' ').trim();
+    if (description.length < 3) return console.log('usage: bug <what happened>');
+    const result = await callServer(KERNEL_RPCS.reportBug, { description: description.slice(0, 1_000) });
+    console.log(
+      result.ok
+        ? `bug report #${result.data.id} saved. Give this number to staff.`
+        : result.error === 'rate_limited'
+          ? 'bug: too many reports, try again in a minute'
+          : `bug: not saved (${result.error})`,
+    );
+  },
+  false,
+);

@@ -1,6 +1,7 @@
 import type { PermissionDefinition } from '@openv/contracts';
 import { describe, expect, it } from 'vitest';
-import { expandRoles, grantsOf, parseDuration, riskTierOf, type Role } from './roles.ts';
+import { parseDuration } from '@openv/shared';
+import { expandRoles, grantsOf, riskTierOf, type Role } from './roles.ts';
 
 const roles = new Map<string, Role>([
   [

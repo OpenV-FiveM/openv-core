@@ -38,12 +38,3 @@ export function riskTierOf(pattern: string, declared: readonly PermissionDefinit
   if (pattern.endsWith('.*') || pattern === '*') return 'critical';
   return covered.reduce<RiskTier>((max, d) => (RANK[d.riskTier] > RANK[max] ? d.riskTier : max), 'low');
 }
-
-/** `30m`, `12h`, `7d`, or `never` (null). `undefined` when it doesn't parse. */
-export function parseDuration(text: string): number | null | undefined {
-  if (text === 'never') return null;
-  const match = /^(\d{1,4})([mhd])$/.exec(text);
-  if (!match) return undefined;
-  const unit = { m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2] as 'm' | 'h' | 'd'];
-  return Number(match[1]) * unit;
-}

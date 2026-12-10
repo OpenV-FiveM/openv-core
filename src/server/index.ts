@@ -7,6 +7,7 @@ import './rpc/controllers/ping.ts';
 import './telemetry/controllers/client-errors.ts';
 import './telemetry/controllers/events.ts';
 import './diagnostics/controllers/commands.ts';
+import './diagnostics/controllers/bugs.ts';
 import './state/controllers/lifecycle.ts';
 import './state/controllers/commands.ts';
 import './ledger/controllers/commands.ts';

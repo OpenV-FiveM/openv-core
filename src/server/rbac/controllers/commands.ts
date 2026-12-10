@@ -1,6 +1,6 @@
+import { parseDuration } from '@openv/shared';
 import { consoleCommand } from '../../../runtime/commands.ts';
 import { KERNEL_COMMANDS, type CorrelationId, type GrantEffect } from '@openv/contracts';
-import { parseDuration } from '../../../domain/rbac/roles.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import {
   check,

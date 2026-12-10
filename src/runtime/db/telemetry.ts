@@ -54,7 +54,10 @@ export interface StoredEvent {
   createdAt: number;
 }
 
-export type EventFilter = { by: 'stream' | 'name' | 'correlation_id' | 'subject'; value: string } | null;
+export type EventFilter = {
+  by: 'stream' | 'name' | 'correlation_id' | 'subject' | 'session_id';
+  value: string;
+} | null;
 
 /** Newest first. Only fixed column names reach the SQL; the value is a parameter. */
 export async function recentEvents(
