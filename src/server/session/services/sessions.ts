@@ -3,6 +3,7 @@ import { sqlTime } from '@openv/shared';
 import { cleanPlayerName, readPlayerIds } from '../../../domain/session/identifiers.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { createLogger } from '../../../runtime/log.ts';
+import { forgetSession } from '../../../runtime/rpc/server.ts';
 import { upsertAccount } from './accounts.ts';
 
 const log = createLogger('session');
@@ -72,6 +73,7 @@ export async function endSession(
   if (!session || !kernel.sessions.transition(sessionId, 'dropping')) return;
   const endReason = replacedSessions.delete(sessionId) ? 'replaced' : reason;
 
+  forgetSession(sessionId);
   const failures = await kernel.teardown.releaseSession(sessionId);
   for (const failure of failures) {
     log.error('teardown failed', {

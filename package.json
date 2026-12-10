@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p src/domain && tsc -p src/server"
+    "typecheck": "tsc -p src/domain && tsc -p src/server && tsc -p src/client"
   },
   "dependencies": {
     "@openv/contracts": "workspace:*",
-    "@openv/shared": "workspace:*"
+    "@openv/shared": "workspace:*",
+    "zod": "^4.1.12"
   },
   "devDependencies": {
     "@openv/tooling": "workspace:*"
