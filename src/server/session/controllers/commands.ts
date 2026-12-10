@@ -3,7 +3,7 @@ import { KERNEL_COMMANDS } from '@openv/contracts';
 import { kernel } from '../../../runtime/kernel.ts';
 
 /** `sessions`: lists live sessions. Server console only in Phase 1. */
-consoleCommand(KERNEL_COMMANDS.sessions, (args: string[]) => {
+consoleCommand(KERNEL_COMMANDS.sessions, (_args: string[]) => {
   const sessions = kernel.sessions.list();
   if (sessions.length === 0) {
     console.log('no live sessions');

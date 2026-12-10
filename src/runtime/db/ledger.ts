@@ -187,46 +187,52 @@ export interface NewTransaction {
   memo: string | null;
 }
 
-/** Writes the header, entries and balance caches; returns the new transaction id. */
+/**
+ * Writes the header, entries and balance caches; returns the new transaction id. The three statements are sent
+ * together: FXServer resolves each await on its next 50 ms server frame, and oxmysql runs statements queued on one
+ * connection in order, so batching costs one frame instead of one per statement (docs/reference/fxserver-apis.md).
+ */
 export async function writeTransaction(
   tx: Transaction,
   header: NewTransaction,
   entries: readonly LedgerEntry[],
   now: number,
 ): Promise<LedgerTransactionId> {
-  await tx.query(
-    'INSERT INTO ov_ledger_transactions (idempotency_key, correlation_id, category, actor, gross, tax, tax_rule_id, reverses, memo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [
-      header.idempotencyKey,
-      header.correlationId,
-      header.category,
-      header.actor,
-      header.gross,
-      header.tax,
-      header.taxRuleId,
-      header.reverses,
-      header.memo,
-      sqlTime(now),
-    ],
-  );
-  const [row] = (await tx.query('SELECT id FROM ov_ledger_transactions WHERE idempotency_key = ?', [
-    header.idempotencyKey,
-  ])) as { id: number }[];
-  const id = Number(row!.id) as LedgerTransactionId;
-
-  await tx.query(
-    'INSERT INTO ov_ledger_entries (transaction_id, account_id, delta, balance_after) VALUES ' +
-      entries.map(() => '(?, ?, ?, ?)').join(', '),
-    entries.flatMap((e) => [id, e.account, e.delta, e.balanceAfter]),
-  );
-  for (const e of entries) {
-    await tx.query('UPDATE ov_ledger_accounts SET balance = ?, updated_at = ? WHERE id = ?', [
-      e.balanceAfter,
-      sqlTime(now),
-      e.account,
-    ]);
-  }
-  return id;
+  const at = sqlTime(now);
+  const balances = new Map(entries.map((e) => [e.account as number, e.balanceAfter as number]));
+  const [inserted] = await Promise.all([
+    tx.query(
+      'INSERT INTO ov_ledger_transactions (idempotency_key, correlation_id, category, actor, gross, tax, tax_rule_id, reverses, memo, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        header.idempotencyKey,
+        header.correlationId,
+        header.category,
+        header.actor,
+        header.gross,
+        header.tax,
+        header.taxRuleId,
+        header.reverses,
+        header.memo,
+        at,
+      ],
+    ),
+    tx.query(
+      'INSERT INTO ov_ledger_entries (transaction_id, account_id, delta, balance_after) VALUES ' +
+        entries
+          .map(() => '((SELECT id FROM ov_ledger_transactions WHERE idempotency_key = ?), ?, ?, ?)')
+          .join(', '),
+      entries.flatMap((e) => [header.idempotencyKey, e.account, e.delta, e.balanceAfter]),
+    ),
+    tx.query(
+      'UPDATE ov_ledger_accounts SET balance = CASE id ' +
+        [...balances].map(() => 'WHEN ? THEN ?').join(' ') +
+        ' END, updated_at = ? WHERE id IN (' +
+        placeholders(balances.size) +
+        ')',
+      [...[...balances].flat(), at, ...balances.keys()],
+    ),
+  ]);
+  return Number((inserted as { insertId: number }).insertId) as LedgerTransactionId;
 }
 
 // ---------------------------------------------------------------- reconciliation
