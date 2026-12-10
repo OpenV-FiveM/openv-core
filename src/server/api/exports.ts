@@ -24,6 +24,7 @@ import {
   registerRpc,
   startTimedAction,
 } from '../../runtime/rpc/server.ts';
+import { addHook, collectHook, removeHook, runHook } from '../../runtime/hooks/hooks.ts';
 import {
   bucketOf,
   createBucket,
@@ -159,6 +160,11 @@ export const serverApi: WithResource<KernelServerExports> = {
   zonesOfPlayer: (_resource, source) => zonesOfPlayer(source),
   zonesContain: (_resource, source, id) => isPlayerInZone(source, id),
   zonesAt: (_resource, point, bucket) => zonesAt(point, bucket),
+
+  hookAdd: (resource, name, handler, priority) => addHook(resource, name, handler, priority),
+  hookRemove: (resource, id) => removeHook(resource, id),
+  hookRun: (resource, name, args) => runHook(resource, name, Array.isArray(args) ? args : []),
+  hookCollect: (resource, name, args) => collectHook(resource, name, Array.isArray(args) ? args : []),
 
   routingCreate: (resource, options) => createBucket(resource, options ?? {}),
   routingNamed: (resource, name, options) => namedBucket(resource, String(name).slice(0, 64), options ?? {}),

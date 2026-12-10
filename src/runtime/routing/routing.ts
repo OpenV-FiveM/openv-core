@@ -2,6 +2,7 @@ import type { BucketOptions, CorrelationId, PrincipalId, Result, RoutingFailure 
 import { BUCKET_LOCKDOWNS } from '@openv/contracts';
 import { err, ok } from '@openv/shared';
 import { BucketBook, type Bucket } from '../../domain/routing/buckets.ts';
+import { runHook } from '../hooks/hooks.ts';
 import { kernel } from '../kernel.ts';
 import { record } from '../telemetry/telemetry.ts';
 
@@ -53,6 +54,7 @@ function moved(source: number, from: number, to: number, actor: PrincipalId, cor
     sessionId: session?.sessionId ?? null,
     data: { from, to },
   });
+  void runHook('openv-core', 'routing:playerMoved', [source, from, to]);
 }
 
 export function movePlayer(
