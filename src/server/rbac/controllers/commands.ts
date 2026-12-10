@@ -1,3 +1,4 @@
+import { consoleCommand } from '../../../runtime/commands.ts';
 import { KERNEL_COMMANDS, type CorrelationId, type GrantEffect } from '@openv/contracts';
 import { parseDuration } from '../../../domain/rbac/roles.ts';
 import { kernel } from '../../../runtime/kernel.ts';
@@ -112,12 +113,7 @@ for (const [name, run] of [
   [KERNEL_COMMANDS.role, role],
   [KERNEL_COMMANDS.perm, perm],
 ] as const) {
-  RegisterCommand(
-    name,
-    (source: number, args: string[]) => {
-      if (source !== 0) return;
-      run(args).catch((error: unknown) => console.error(`${name}: ${String(error)}`));
-    },
-    true,
-  );
+  consoleCommand(name, (args: string[]) => {
+    return run(args);
+  });
 }

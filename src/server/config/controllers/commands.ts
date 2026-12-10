@@ -1,3 +1,4 @@
+import { consoleCommand } from '../../../runtime/commands.ts';
 import { KERNEL_COMMANDS, type ConfigChange, type CorrelationId } from '@openv/contracts';
 import {
   diffDraft,
@@ -101,11 +102,6 @@ async function run(args: string[]): Promise<void> {
   for (const line of USAGE) console.log(line);
 }
 
-RegisterCommand(
-  KERNEL_COMMANDS.config,
-  (source: number, args: string[]) => {
-    if (source !== 0) return;
-    run(args).catch((error: unknown) => console.error(`config: ${String(error)}`));
-  },
-  true,
-);
+consoleCommand(KERNEL_COMMANDS.config, (args: string[]) => {
+  return run(args);
+});

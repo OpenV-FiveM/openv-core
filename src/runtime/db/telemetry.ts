@@ -1,5 +1,5 @@
 import type { DbFailure, LogEntry, Result, SessionId, TelemetryEvent } from '@openv/contracts';
-import { sqlTime } from '@openv/shared';
+import { ok, parseSqlTime, sqlTime } from '@openv/shared';
 import { encodeJson } from '../../domain/telemetry/queue.ts';
 import type { DbAdapter } from './adapter.ts';
 
@@ -40,5 +40,55 @@ export function insertLogs(db: DbAdapter, batch: StoredLog[]): Promise<Result<nu
   return db.insert(
     'INSERT INTO ov_logs (level, scope, message, fields, session_id, created_at) VALUES ' + rows,
     params,
+  );
+}
+
+export interface StoredEvent {
+  id: number;
+  stream: string;
+  name: string;
+  correlationId: string;
+  actor: string | null;
+  subject: string | null;
+  data: string | null;
+  createdAt: number;
+}
+
+export type EventFilter = { by: 'stream' | 'name' | 'correlation_id' | 'subject'; value: string } | null;
+
+/** Newest first. Only fixed column names reach the SQL; the value is a parameter. */
+export async function recentEvents(
+  db: DbAdapter,
+  filter: EventFilter,
+  limit: number,
+): Promise<Result<StoredEvent[], DbFailure>> {
+  const where = filter ? ' WHERE ' + filter.by + ' = ?' : '';
+  const rows = await db.query<{
+    id: number;
+    stream: string;
+    name: string;
+    correlation_id: string;
+    actor: string | null;
+    subject: string | null;
+    data: string | null;
+    created_at: unknown;
+  }>(
+    'SELECT id, stream, name, correlation_id, actor, subject, data, created_at FROM ov_telemetry_events' +
+      where +
+      ' ORDER BY id DESC LIMIT ?',
+    filter ? [filter.value, limit] : [limit],
+  );
+  if (!rows.ok) return rows;
+  return ok(
+    rows.value.map((r) => ({
+      id: Number(r.id),
+      stream: r.stream,
+      name: r.name,
+      correlationId: r.correlation_id,
+      actor: r.actor,
+      subject: r.subject,
+      data: r.data,
+      createdAt: parseSqlTime(r.created_at) ?? 0,
+    })),
   );
 }

@@ -1,3 +1,4 @@
+import { consoleCommand } from '../../../runtime/commands.ts';
 import {
   KERNEL_COMMANDS,
   TRANSACTION_CATEGORIES,
@@ -140,11 +141,6 @@ async function run(args: string[]): Promise<void> {
   for (const line of USAGE) console.log(line);
 }
 
-RegisterCommand(
-  KERNEL_COMMANDS.ledger,
-  (source: number, args: string[]) => {
-    if (source !== 0) return;
-    run(args).catch((error: unknown) => console.error(`ledger: ${String(error)}`));
-  },
-  true,
-);
+consoleCommand(KERNEL_COMMANDS.ledger, (args: string[]) => {
+  return run(args);
+});
