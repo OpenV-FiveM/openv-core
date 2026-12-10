@@ -329,3 +329,23 @@ export function checkConfig(
     message: `${namespaces.length} namespace${namespaces.length === 1 ? '' : 's'}, ${published} published record${published === 1 ? '' : 's'}`,
   };
 }
+
+export function checkDevResources(production: boolean, started: readonly string[]): DoctorCheck {
+  if (started.length === 0)
+    return { id: 'dev.resources', area: 'dev', status: 'PASS', message: 'no dev resources running' };
+  if (production) {
+    return {
+      id: 'dev.resources',
+      area: 'dev',
+      status: 'FAIL',
+      message: `${started.join(', ')} running in production`,
+      fix: `remove "ensure ${started[0]}" from server.cfg; dev resources play a cheating client on purpose`,
+    };
+  }
+  return {
+    id: 'dev.resources',
+    area: 'dev',
+    status: 'PASS',
+    message: `${started.join(', ')} running (development)`,
+  };
+}

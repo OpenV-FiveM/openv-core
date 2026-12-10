@@ -21,3 +21,5 @@ consoleCommand(KERNEL_COMMANDS.ping, async (args: string[]) => {
       : `ping ${target}: failed (${result.error})`,
   );
 });
+
+registerRpc(KERNEL_RPCS.permissionProbe, () => ({ allowed: true as const }));

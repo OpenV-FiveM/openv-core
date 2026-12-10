@@ -1,4 +1,5 @@
 import type { DoctorCheck, DoctorReport } from '@openv/contracts';
+import { DEV_RESOURCES, TELEMETRY_CONVARS } from '@openv/contracts';
 import {
   buildReport,
   checkAdapter,
@@ -6,6 +7,7 @@ import {
   checkLedger,
   checkRbac,
   checkConfig,
+  checkDevResources,
   checkDatabase,
   checkMigrations,
   checkSecurityConvars,
@@ -63,6 +65,14 @@ export async function runDoctor(): Promise<DoctorReport> {
     const owners = await membersOfRole(kernel.db, 'owner');
     if (owners.ok) checks.push(checkRbac(roleList().length, owners.value.length));
     checks.push(checkConfig(namespaceSummary()));
+    const production =
+      GetConvar(TELEMETRY_CONVARS.environment.name, TELEMETRY_CONVARS.environment.default) === 'production';
+    checks.push(
+      checkDevResources(
+        production,
+        DEV_RESOURCES.filter((r) => GetResourceState(r) === 'started'),
+      ),
+    );
   }
 
   checks.push(checkSecurityConvars((name) => GetConvar(name, '')));

@@ -17,6 +17,7 @@ import {
 } from '@openv/contracts';
 import { err, isPrincipalId, minorUnits, ok } from '@openv/shared';
 import { accountsToLock, planTransfer } from '../../domain/ledger/plan.ts';
+import { KeyedLock } from '../../domain/ledger/locks.ts';
 import { planReversal } from '../../domain/ledger/reverse.ts';
 import {
   accountsOf,
@@ -39,6 +40,7 @@ import { publishedTaxRules } from './taxes.ts';
 const log = createLogger('ledger');
 
 const taxRules = publishedTaxRules;
+const accountLocks = new KeyedLock();
 
 type Failure = TransferFailure;
 
@@ -119,44 +121,46 @@ export async function transfer(request: TransferRequest): Promise<Result<Transfe
   let receipt: TransferReceipt | null = null;
   const now = kernel.now();
 
-  const committed = await kernel.db.transaction(
-    'ledger transfer',
-    async (tx) => {
-      const locked = await lockAccounts(tx, accountsToLock(request, rules));
-      const plan = planTransfer({
-        request,
-        accounts: new Map(locked.map((a) => [a.id, a])),
-        taxRules: rules,
-      });
-      if (!plan.ok) {
-        failure = plan.reason;
-        return false;
-      }
-      const id = await writeTransaction(
-        tx,
-        {
-          idempotencyKey: request.idempotencyKey,
+  const committed = await accountLocks.run(accountsToLock(request, rules), () =>
+    kernel.db.transaction(
+      'ledger transfer',
+      async (tx) => {
+        const locked = await lockAccounts(tx, accountsToLock(request, rules));
+        const plan = planTransfer({
+          request,
+          accounts: new Map(locked.map((a) => [a.id, a])),
+          taxRules: rules,
+        });
+        if (!plan.ok) {
+          failure = plan.reason;
+          return false;
+        }
+        const id = await writeTransaction(
+          tx,
+          {
+            idempotencyKey: request.idempotencyKey,
+            correlationId: request.correlationId,
+            category: request.category,
+            actor: request.actor,
+            gross: plan.value.gross,
+            tax: plan.value.tax,
+            taxRuleId: plan.value.taxRuleId,
+            reverses: null,
+            memo: request.memo?.slice(0, 255) ?? null,
+          },
+          plan.value.entries,
+          now,
+        );
+        receipt = {
+          transactionId: id,
           correlationId: request.correlationId,
           category: request.category,
-          actor: request.actor,
-          gross: plan.value.gross,
-          tax: plan.value.tax,
-          taxRuleId: plan.value.taxRuleId,
-          reverses: null,
-          memo: request.memo?.slice(0, 255) ?? null,
-        },
-        plan.value.entries,
-        now,
-      );
-      receipt = {
-        transactionId: id,
-        correlationId: request.correlationId,
-        category: request.category,
-        ...plan.value,
-      };
-      return true;
-    },
-    { correlationId: request.correlationId },
+          ...plan.value,
+        };
+        return true;
+      },
+      { correlationId: request.correlationId },
+    ),
   );
 
   if (!committed.ok) return settleDbFailure(request.idempotencyKey, request, committed.reason);
@@ -204,38 +208,42 @@ export async function reverse(input: ReversalRequest): Promise<Result<TransferRe
   let entries: LedgerEntry[] | null = null;
   let id: LedgerTransactionId | null = null;
   const now = kernel.now();
-  const committed = await kernel.db.transaction(
-    'ledger reversal',
-    async (tx) => {
-      const locked = await lockAccounts(
-        tx,
-        source.entries.map((e) => e.account),
-      );
-      const plan = planReversal(source.entries, new Map(locked.map((a) => [a.id, a])));
-      if (!plan.ok) {
-        failure = plan.reason;
-        return false;
-      }
-      entries = plan.value;
-      id = await writeTransaction(
-        tx,
-        {
-          idempotencyKey: input.idempotencyKey,
-          correlationId: input.correlationId,
-          category: 'reversal',
-          actor: input.actor,
-          gross: source.gross,
-          tax: source.tax,
-          taxRuleId: source.taxRuleId,
-          reverses: source.id,
-          memo: input.memo.slice(0, 255),
+  const committed = await accountLocks.run(
+    source.entries.map((e) => e.account),
+    () =>
+      kernel.db.transaction(
+        'ledger reversal',
+        async (tx) => {
+          const locked = await lockAccounts(
+            tx,
+            source.entries.map((e) => e.account),
+          );
+          const plan = planReversal(source.entries, new Map(locked.map((a) => [a.id, a])));
+          if (!plan.ok) {
+            failure = plan.reason;
+            return false;
+          }
+          entries = plan.value;
+          id = await writeTransaction(
+            tx,
+            {
+              idempotencyKey: input.idempotencyKey,
+              correlationId: input.correlationId,
+              category: 'reversal',
+              actor: input.actor,
+              gross: source.gross,
+              tax: source.tax,
+              taxRuleId: source.taxRuleId,
+              reverses: source.id,
+              memo: input.memo.slice(0, 255),
+            },
+            plan.value,
+            now,
+          );
+          return true;
         },
-        plan.value,
-        now,
-      );
-      return true;
-    },
-    { correlationId: input.correlationId },
+        { correlationId: input.correlationId },
+      ),
   );
 
   if (!committed.ok) return settleDbFailure(input.idempotencyKey, request, committed.reason);

@@ -1,6 +1,7 @@
 import { consoleCommand } from '../../../runtime/commands.ts';
 import {
   KERNEL_COMMANDS,
+  TELEMETRY_CONVARS,
   TRANSACTION_CATEGORIES,
   type CorrelationId,
   type LedgerAccountId,
@@ -8,7 +9,7 @@ import {
   type TransactionCategory,
   type TransferReceipt,
 } from '@openv/contracts';
-import { formatMinorUnits, parseMajorUnits } from '@openv/shared';
+import { formatMinorUnits, minorUnits, parseMajorUnits } from '@openv/shared';
 import { balanceMismatches, trialBalance } from '../../../runtime/db/ledger.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import {
@@ -28,6 +29,7 @@ const USAGE = [
   'ledger transfer <from> <to> <amount> [category] default category transfer.p2p',
   'ledger reverse <transaction> <reason…>',
   'ledger verify',
+  'ledger stress <count>                           development only: concurrent transfers, then verify',
 ];
 
 /** A positive whole number, or NaN so the ledger refuses it before touching the database. */
@@ -53,6 +55,53 @@ const show = (
   result.ok
     ? printReceipt(result.value)
     : console.log(`refused: ${result.reason}${result.message ? ` (${result.message})` : ''}`);
+
+/** Two test accounts trading small amounts concurrently; the trial balance must stay zero (roadmap Phase 1). */
+async function stress(count: number): Promise<void> {
+  if (GetConvar(TELEMETRY_CONVARS.environment.name, TELEMETRY_CONVARS.environment.default) === 'production') {
+    return console.log('refused: ledger stress only runs in development');
+  }
+  const ids: LedgerAccountId[] = [];
+  for (const owner of ['system:stress-a', 'system:stress-b']) {
+    await openAccount(owner, 'bank', ACTOR, kernel.newId() as CorrelationId);
+    const accounts = await listAccounts(owner);
+    const bank = accounts.ok ? accounts.value.find((acc) => acc.kind === 'bank') : undefined;
+    if (!bank) return console.log('failed: could not open the stress accounts');
+    ids.push(bank.id);
+  }
+  const mint = await systemAccount('system_mint');
+  if (mint === null) return console.log('refused: system account missing (run doctor)');
+  for (const to of ids) {
+    await transfer({
+      from: mint,
+      to,
+      gross: minorUnits(100_000),
+      category: 'mint.admin',
+      actor: ACTOR,
+      memo: 'ledger stress',
+      ...fresh(),
+    });
+  }
+  const started = Date.now();
+  const results = await Promise.all(
+    Array.from({ length: count }, (_, i) =>
+      transfer({
+        from: ids[i % 2]!,
+        to: ids[(i + 1) % 2]!,
+        gross: minorUnits(1 + Math.floor(Math.random() * 500)),
+        category: 'transfer.p2p',
+        actor: ACTOR,
+        ...fresh(),
+      }),
+    ),
+  );
+  const tally = new Map<string, number>();
+  for (const r of results) tally.set(r.ok ? 'ok' : r.reason, (tally.get(r.ok ? 'ok' : r.reason) ?? 0) + 1);
+  console.log(
+    `${count} concurrent transfers in ${Date.now() - started} ms: ${[...tally].map(([k, n]) => `${k} ${n}`).join(', ')}`,
+  );
+  return run(['verify']);
+}
 
 async function run(args: string[]): Promise<void> {
   const [verb, a, b, c, ...rest] = args;
@@ -124,6 +173,11 @@ async function run(args: string[]): Promise<void> {
           ...fresh(),
         }),
       );
+    }
+    case 'stress': {
+      const count = Math.min(Number(a) || 0, 2_000);
+      if (count <= 0) break;
+      return stress(count);
     }
     case 'verify': {
       const trial = await trialBalance(kernel.db);
