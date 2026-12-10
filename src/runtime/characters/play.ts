@@ -32,6 +32,7 @@ import { createBucket, movePlayer } from '../routing/routing.ts';
 import { emitClient } from '../rpc/server.ts';
 import { setState } from '../state/guard.ts';
 import { record } from '../telemetry/telemetry.ts';
+import { startAfkTimer, stopAfkTimer } from './afk.ts';
 import { characterRules } from './characters.ts';
 
 // docs/reference/characters.md. Pattern: Framework-V `fv-core/src/server/characters/services/play.ts`.
@@ -87,6 +88,11 @@ export const playingOf = (source: number): Character | null => {
 export const isActiveCharacter = (characterId: number): boolean =>
   [...active.values()].some((e) => e.character.id === characterId);
 
+export function sourceOfStateId(stateId: number): number | null {
+  for (const [source, e] of active) if (e.spawned && e.character.stateId === stateId) return source;
+  return null;
+}
+
 export const playing = (): { source: number; character: Character }[] =>
   [...active].filter(([, e]) => e.spawned).map(([source, e]) => ({ source, character: e.character }));
 
@@ -99,10 +105,12 @@ export function enterSelection(source: number): void {
   const bucket = createBucket(SELF, { label: `select:${source}`, autoRelease: true });
   movePlayer(ACTOR, source, bucket, session.correlationId);
   emitClient(CHARACTER_EVENTS.selecting, session.sessionId, null);
+  void startAfkTimer(source);
 }
 
 function leaveSelection(source: number): void {
   if (!selecting.delete(source)) return;
+  stopAfkTimer(source);
   // Leaving empties the bucket, which releases it.
   movePlayer(ACTOR, source, 0);
 }
@@ -274,4 +282,5 @@ export async function logout(
 
 export function forgetPlayer(source: number): void {
   selecting.delete(source);
+  stopAfkTimer(source);
 }

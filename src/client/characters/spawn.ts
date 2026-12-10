@@ -87,3 +87,9 @@ registerEvent(CHARACTER_EVENTS.spawnAt, (request) => spawnAt(request));
 
 // The server sends `selecting` as the player joins, possibly before this script ran; start hidden either way.
 void showSelection();
+
+registerEvent(CHARACTER_EVENTS.afkWarning, ({ seconds }) =>
+  console.log(
+    `[characters] you will be kicked in ${Math.round(seconds / 60)} minutes unless you pick a character`,
+  ),
+);
