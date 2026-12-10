@@ -4,6 +4,7 @@ import { oxmysql } from '../../../runtime/db/oxmysql.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { seedSystemAccounts } from '../../../runtime/ledger/ledger.ts';
 import { loadRbac } from '../../../runtime/rbac/rbac.ts';
+import { loadConfig } from '../../../runtime/config/config.ts';
 import { createLogger } from '../../../runtime/log.ts';
 import { runDoctor } from '../../doctor/services/doctor.ts';
 import { resumeSessions } from '../../session/services/sessions.ts';
@@ -52,6 +53,7 @@ async function boot(): Promise<void> {
       if (!migrated.ok) fail(`migrations: ${migrated.reason}`);
       else if (!(await seedSystemAccounts())) fail('could not create the system ledger accounts');
       else if (!(await loadRbac())) fail('could not load permission roles');
+      else if (!(await loadConfig())) fail('could not load config records');
       else {
         kernel.settle('ready');
         await resumeSessions();

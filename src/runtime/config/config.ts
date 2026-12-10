@@ -1,0 +1,326 @@
+import {
+  CONFIG_KEY_PATTERN,
+  CONFIG_MAX_PAYLOAD_CHARS,
+  type ConfigChange,
+  type ConfigFailure,
+  type ConfigRecord,
+  type CorrelationId,
+  type Result,
+} from '@openv/contracts';
+import { err, ok } from '@openv/shared';
+import { z } from 'zod/mini';
+import { en } from 'zod/locales';
+import { diffValues, mergeDefaults, overlayOf } from '../../domain/config/records.ts';
+import {
+  draftRecords,
+  publishedRecords,
+  publishRecord,
+  recordHistory,
+  saveDraft,
+  discardDraft,
+} from '../db/records.ts';
+import { kernel } from '../kernel.ts';
+import { createLogger } from '../log.ts';
+import { check, principalOf, type Actor } from '../rbac/rbac.ts';
+import { record } from '../telemetry/telemetry.ts';
+
+// docs/03-control-plane-and-ui.md §B.2–B.3: Draft → Validate → Diff → Publish → Rollback.
+
+const log = createLogger('config');
+
+// Readable validation messages ("Too big: expected number to be <=10000") instead of zod/mini's "Invalid input".
+z.config(en());
+
+export interface ConfigNamespace<T> {
+  namespace: string;
+  schema: z.ZodMiniType<T>;
+  schemaVersion: number;
+  /** Node needed to draft, publish, discard and roll back records in this namespace. */
+  permission: string;
+  /** Seed defaults in code, by key. A record stores only what differs from its key's default. */
+  defaults?: Readonly<Record<string, T>>;
+  /** Cross-record checks run before publishing; return problems, empty when fine. */
+  validate?: (key: string, value: T, published: ReadonlyMap<string, T>) => string[] | Promise<string[]>;
+  /** Called with every published value (defaults included) after boot and after each publish. */
+  apply: (values: ReadonlyMap<string, T>) => void;
+}
+
+interface Entry {
+  def: ConfigNamespace<unknown>;
+  published: Map<string, { version: number; value: unknown }>;
+  invalid: number;
+}
+
+const namespaces = new Map<string, Entry>();
+
+export function registerNamespace<T>(def: ConfigNamespace<T>): void {
+  namespaces.set(def.namespace, { def: def as ConfigNamespace<unknown>, published: new Map(), invalid: 0 });
+}
+
+const problemsOf = (error: { issues: readonly { path: readonly PropertyKey[]; message: string }[] }) =>
+  error.issues.map((i) => `${i.path.map(String).join('.') || '(value)'}: ${i.message}`);
+
+function parse(entry: Entry, key: string, overlay: unknown): Result<unknown, ConfigFailure> {
+  const merged = mergeDefaults(entry.def.defaults?.[key], overlay);
+  const parsed = entry.def.schema.safeParse(merged);
+  return parsed.success ? ok(parsed.data) : err('invalid_payload', problemsOf(parsed.error).join('; '));
+}
+
+function valuesOf(entry: Entry): Map<string, unknown> {
+  const values = new Map<string, unknown>(Object.entries(entry.def.defaults ?? {}));
+  for (const [key, p] of entry.published) values.set(key, p.value);
+  return values;
+}
+
+function applyNamespace(entry: Entry): void {
+  try {
+    entry.def.apply(valuesOf(entry));
+  } catch (error) {
+    log.error('applying config failed', { namespace: entry.def.namespace, error });
+  }
+}
+
+/** Reads every published record at boot. A record that no longer parses is skipped (its default applies) and counted. */
+export async function loadConfig(): Promise<boolean> {
+  const rows = await publishedRecords(kernel.db);
+  if (!rows.ok) {
+    log.error('could not load config records', { reason: rows.reason });
+    return false;
+  }
+  for (const entry of namespaces.values()) {
+    entry.published.clear();
+    entry.invalid = 0;
+  }
+  for (const row of rows.value) {
+    const entry = namespaces.get(row.namespace);
+    if (!entry) continue;
+    const value = row.schemaVersion === entry.def.schemaVersion ? parse(entry, row.key, row.payload) : null;
+    if (value?.ok) entry.published.set(row.key, { version: row.version, value: value.value });
+    else {
+      entry.invalid++;
+      log.warn('skipped a published config record that does not match its schema', {
+        namespace: row.namespace,
+        key: row.key,
+        version: row.version,
+      });
+    }
+  }
+  for (const entry of namespaces.values()) applyNamespace(entry);
+  return true;
+}
+
+export const namespaceSummary = () =>
+  [...namespaces.values()].map((e) => ({
+    namespace: e.def.namespace,
+    permission: e.def.permission,
+    published: e.published.size,
+    defaults: Object.keys(e.def.defaults ?? {}).length,
+    invalid: e.invalid,
+  }));
+
+/** Published values (defaults included) of a namespace. */
+export function publishedValues(namespace: string): Result<Map<string, unknown>, ConfigFailure> {
+  const entry = namespaces.get(namespace);
+  return entry ? ok(valuesOf(entry)) : err('unknown_namespace');
+}
+
+async function access(actor: Actor, namespace: string, key: string): Promise<Result<Entry, ConfigFailure>> {
+  const entry = namespaces.get(namespace);
+  if (!entry) return err('unknown_namespace');
+  if (!CONFIG_KEY_PATTERN.test(key)) return err('invalid_key');
+  if (!(await check(actor, entry.def.permission)).allowed) return err('forbidden');
+  return ok(entry);
+}
+
+async function currentDraft(
+  namespace: string,
+  key: string,
+): Promise<Result<ConfigRecord | null, ConfigFailure>> {
+  const drafts = await draftRecords(kernel.db, namespace);
+  if (!drafts.ok) return err(drafts.reason);
+  return ok(drafts.value.find((d) => d.key === key) ?? null);
+}
+
+/**
+ * Edits the key's draft: the fields given replace those of the open draft (or else the published value, or else the
+ * default). Arrays and scalars replace; objects merge.
+ */
+export async function setDraft(
+  actor: Actor,
+  namespace: string,
+  key: string,
+  patch: unknown,
+  correlationId: CorrelationId,
+): Promise<Result<{ version: number; changes: ConfigChange[] }, ConfigFailure>> {
+  const allowed = await access(actor, namespace, key);
+  if (!allowed.ok) return allowed;
+  const entry = allowed.value;
+  const draft = await currentDraft(namespace, key);
+  if (!draft.ok) return draft;
+
+  const defaults = entry.def.defaults?.[key];
+  const base = draft.value
+    ? mergeDefaults(defaults, draft.value.payload)
+    : (entry.published.get(key)?.value ?? defaults);
+  const next = mergeDefaults(base, patch);
+  const parsed = entry.def.schema.safeParse(next);
+  if (!parsed.success) return err('invalid_payload', problemsOf(parsed.error).join('; '));
+  const overlay = overlayOf(defaults, parsed.data) ?? {};
+  if (JSON.stringify(overlay).length > CONFIG_MAX_PAYLOAD_CHARS) return err('too_large');
+
+  const saved = await saveDraft(kernel.db, {
+    namespace,
+    key,
+    author: principalOf(actor),
+    correlationId,
+    now: kernel.now(),
+    payload: overlay,
+    schemaVersion: entry.def.schemaVersion,
+  });
+  if (!saved.ok) return err(saved.reason);
+  const changes = diffValues(entry.published.get(key)?.value ?? defaults, parsed.data);
+  record('config:drafted', {
+    correlationId,
+    actor: principalOf(actor),
+    subject: `${namespace}:${key}`,
+    data: { namespace, key, version: saved.value, changes: changes.length },
+  });
+  return ok({ version: saved.value, changes });
+}
+
+/** The open draft against what is published now. */
+export async function diffDraft(
+  namespace: string,
+  key: string,
+): Promise<Result<ConfigChange[], ConfigFailure>> {
+  const entry = namespaces.get(namespace);
+  if (!entry) return err('unknown_namespace');
+  const draft = await currentDraft(namespace, key);
+  if (!draft.ok) return draft;
+  if (!draft.value) return err('no_draft');
+  const value = mergeDefaults(entry.def.defaults?.[key], draft.value.payload);
+  return ok(diffValues(entry.published.get(key)?.value ?? entry.def.defaults?.[key], value));
+}
+
+export async function history(
+  namespace: string,
+  key: string,
+): Promise<Result<ConfigRecord[], ConfigFailure>> {
+  if (!namespaces.has(namespace)) return err('unknown_namespace');
+  const rows = await recordHistory(kernel.db, namespace, key);
+  return rows.ok ? ok(rows.value) : err(rows.reason);
+}
+
+async function publishFrom(
+  actor: Actor,
+  entry: Entry,
+  key: string,
+  source: ConfigRecord,
+  reason: string,
+  correlationId: CorrelationId,
+  rolledBackFrom?: number,
+): Promise<Result<{ version: number; changes: ConfigChange[] }, ConfigFailure>> {
+  const namespace = entry.def.namespace;
+  if (source.schemaVersion !== entry.def.schemaVersion) {
+    return err('invalid_payload', `written for schema version ${source.schemaVersion}`);
+  }
+  const value = parse(entry, key, source.payload);
+  if (!value.ok) return value;
+  const before = entry.published.get(key)?.value ?? entry.def.defaults?.[key];
+  const changes = diffValues(before, value.value);
+  if (changes.length === 0 && entry.published.has(key)) return err('unchanged');
+
+  const others = valuesOf(entry);
+  others.set(key, value.value);
+  const problems = entry.def.validate ? await entry.def.validate(key, value.value, others) : [];
+  if (problems.length > 0) return err('rejected', problems.join('; '));
+
+  const now = kernel.now();
+  const saved = await publishRecord(kernel.db, {
+    namespace: entry.def.namespace,
+    key,
+    author: principalOf(actor),
+    correlationId,
+    now,
+    reason,
+    expectPayload: JSON.stringify(source.payload),
+    ...(rolledBackFrom === undefined ? {} : { fromVersion: rolledBackFrom }),
+  });
+  if (!saved.ok) return err(saved.reason);
+  if ('missing' in saved.value) return err('conflict');
+
+  const version = saved.value.published.version;
+  entry.published.set(key, { version, value: value.value });
+  applyNamespace(entry);
+  record('config:published', {
+    correlationId,
+    actor: principalOf(actor),
+    subject: `${namespace}:${key}`,
+    data: {
+      namespace: entry.def.namespace,
+      key,
+      version,
+      reason,
+      changes,
+      ...(rolledBackFrom === undefined ? {} : { rolledBackFrom }),
+    },
+  });
+  return ok({ version, changes });
+}
+
+export async function publish(
+  actor: Actor,
+  namespace: string,
+  key: string,
+  reason: string,
+  correlationId: CorrelationId,
+): Promise<Result<{ version: number; changes: ConfigChange[] }, ConfigFailure>> {
+  if (!reason.trim()) return err('reason_required');
+  const allowed = await access(actor, namespace, key);
+  if (!allowed.ok) return allowed;
+  const draft = await currentDraft(namespace, key);
+  if (!draft.ok) return draft;
+  if (!draft.value) return err('no_draft');
+  return publishFrom(actor, allowed.value, key, draft.value, reason, correlationId);
+}
+
+/** Publishes a new version whose payload equals `version`'s. History is never rewritten. */
+export async function rollback(
+  actor: Actor,
+  namespace: string,
+  key: string,
+  version: number,
+  reason: string,
+  correlationId: CorrelationId,
+): Promise<Result<{ version: number; changes: ConfigChange[] }, ConfigFailure>> {
+  if (!reason.trim()) return err('reason_required');
+  const allowed = await access(actor, namespace, key);
+  if (!allowed.ok) return allowed;
+  const rows = await recordHistory(kernel.db, namespace, key);
+  if (!rows.ok) return err(rows.reason);
+  const source = rows.value.find(
+    (r) => r.version === version && r.status !== 'draft' && r.status !== 'discarded',
+  );
+  if (!source) return err('not_found');
+  return publishFrom(actor, allowed.value, key, source, reason, correlationId, version);
+}
+
+export async function discard(
+  actor: Actor,
+  namespace: string,
+  key: string,
+  correlationId: CorrelationId,
+): Promise<Result<true, ConfigFailure>> {
+  const allowed = await access(actor, namespace, key);
+  if (!allowed.ok) return allowed;
+  const done = await discardDraft(kernel.db, namespace, key);
+  if (!done.ok) return err(done.reason);
+  if (done.value === 0) return err('no_draft');
+  record('config:discarded', {
+    correlationId,
+    actor: principalOf(actor),
+    subject: `${namespace}:${key}`,
+    data: { namespace, key },
+  });
+  return ok(true);
+}

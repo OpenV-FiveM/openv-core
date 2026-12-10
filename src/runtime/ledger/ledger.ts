@@ -11,7 +11,6 @@ import {
   type LedgerTransactionId,
   type PrincipalId,
   type Result,
-  type TaxRule,
   type TransferFailure,
   type TransferReceipt,
   type TransferRequest,
@@ -33,13 +32,13 @@ import {
 import { kernel } from '../kernel.ts';
 import { createLogger } from '../log.ts';
 import { record } from '../telemetry/telemetry.ts';
+import { publishedTaxRules } from './taxes.ts';
 
 // docs/02-core-kernel-spec.md §3. Money only moves here, in one database transaction per transfer.
 
 const log = createLogger('ledger');
 
-/** Published tax rules. Empty until config records exist (docs/reference/ledger.md). */
-const taxRules = (): readonly TaxRule[] => [];
+const taxRules = publishedTaxRules;
 
 type Failure = TransferFailure;
 

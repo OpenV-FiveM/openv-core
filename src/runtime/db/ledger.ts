@@ -259,3 +259,14 @@ export async function balanceMismatches(
       )
     : rows;
 }
+
+export async function accountById(
+  db: DbAdapter,
+  id: number,
+): Promise<Result<LedgerAccount | null, DbFailure>> {
+  const row = await db.single<AccountRow>(
+    'SELECT ' + ACCOUNT_COLUMNS + ' FROM ov_ledger_accounts WHERE id = ?',
+    [id],
+  );
+  return row.ok ? ok(row.value ? toAccount(row.value) : null) : row;
+}

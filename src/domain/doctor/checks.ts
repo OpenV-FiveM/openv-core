@@ -307,3 +307,25 @@ export function checkRbac(roleCount: number, owners: number): DoctorCheck {
     message: `${roleCount} roles, ${owners} owner${owners === 1 ? '' : 's'}`,
   };
 }
+
+export function checkConfig(
+  namespaces: readonly { namespace: string; published: number; invalid: number }[],
+): DoctorCheck {
+  const invalid = namespaces.filter((n) => n.invalid > 0);
+  const published = namespaces.reduce((sum, n) => sum + n.published, 0);
+  if (invalid.length > 0) {
+    return {
+      id: 'config.records',
+      area: 'config',
+      status: 'WARN',
+      message: `published records skipped (schema mismatch) in ${invalid.map((n) => `${n.namespace} (${n.invalid})`).join(', ')}; their defaults apply`,
+      fix: 'config history <namespace> <key>, then publish a fixed draft or roll back',
+    };
+  }
+  return {
+    id: 'config.records',
+    area: 'config',
+    status: 'PASS',
+    message: `${namespaces.length} namespace${namespaces.length === 1 ? '' : 's'}, ${published} published record${published === 1 ? '' : 's'}`,
+  };
+}

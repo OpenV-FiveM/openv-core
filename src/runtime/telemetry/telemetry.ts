@@ -32,6 +32,8 @@ const dbLevel = parseLevel(
 );
 
 const CHANNEL_OF: Partial<Record<TelemetryEventName, DiscordChannel>> = {
+  'config:published': 'admin',
+  'config:discarded': 'admin',
   'rbac:granted': 'admin',
   'rbac:revoked': 'admin',
   'rbac:roleAssigned': 'admin',
