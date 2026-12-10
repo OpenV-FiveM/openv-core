@@ -4,18 +4,18 @@ import { oxmysql } from '../../../runtime/db/oxmysql.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { createLogger } from '../../../runtime/log.ts';
 import { runDoctor } from '../../doctor/services/doctor.ts';
+import { resumeSessions } from '../../session/services/sessions.ts';
 
 const log = createLogger('boot');
 
 function fail(reason: string): void {
-  kernel.state = 'failed';
-  kernel.failure = reason;
+  kernel.settle('failed', reason);
   log.error(`boot failed: ${reason}`);
 }
 
 /**
- * Boot order (docs/02-core-kernel-spec.md §0): oxmysql connection → schema table → kernel migrations → doctor
- * summary. Later steps (caches, RPC transport) join as their subsystems land.
+ * Boot order (docs/02-core-kernel-spec.md §0): oxmysql connection → schema table → kernel migrations → sessions
+ * (close rows left open by a crash, adopt players already online) → doctor summary. Later steps (caches, RPC transport) join as their subsystems land.
  */
 async function boot(): Promise<void> {
   log.info('starting');
@@ -39,7 +39,10 @@ async function boot(): Promise<void> {
     else {
       const migrated = await kernel.migrations.migrate(GetCurrentResourceName());
       if (!migrated.ok) fail(`migrations: ${migrated.reason}`);
-      else kernel.state = 'ready';
+      else {
+        kernel.settle('ready');
+        await resumeSessions();
+      }
     }
   }
 
