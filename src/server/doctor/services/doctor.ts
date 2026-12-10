@@ -3,11 +3,13 @@ import {
   buildReport,
   checkAdapter,
   checkDiscord,
+  checkLedger,
   checkDatabase,
   checkMigrations,
   checkSecurityConvars,
   checkTelemetry,
 } from '../../../domain/doctor/checks.ts';
+import { balanceMismatches, trialBalance } from '../../../runtime/db/ledger.ts';
 import { probeDatabase } from '../../../runtime/db/probe.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { discordStatus } from '../../../runtime/telemetry/discord.ts';
@@ -48,6 +50,12 @@ export async function runDoctor(): Promise<DoctorReport> {
     });
   }
   for (const [resource, outcome] of outcomes) checks.push(checkMigrations(resource, outcome));
+
+  if (kernel.state === 'ready') {
+    const trial = await trialBalance(kernel.db);
+    const mismatches = await balanceMismatches(kernel.db);
+    if (trial.ok && mismatches.ok) checks.push(checkLedger(trial.value, mismatches.value));
+  }
 
   checks.push(checkSecurityConvars((name) => GetConvar(name, '')));
   checks.push(checkTelemetry(telemetryStatus()), checkDiscord(discordStatus()));

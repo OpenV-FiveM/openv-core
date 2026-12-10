@@ -250,3 +250,33 @@ export function checkDiscord(status: {
     message: `posting to ${status.channels.join(', ')}${status.dropped > 0 ? `; ${status.dropped} messages dropped (too many at once)` : ''}`,
   };
 }
+
+export function checkLedger(
+  trial: { total: number; accounts: number },
+  mismatches: readonly { id: number; cached: number; actual: number }[],
+): DoctorCheck {
+  if (trial.total !== 0 || mismatches.length > 0) {
+    const parts = [];
+    if (trial.total !== 0) parts.push(`balances sum to ${trial.total}, not 0`);
+    if (mismatches.length > 0)
+      parts.push(
+        `${mismatches.length} cached balances differ from their entries (accounts ${mismatches
+          .slice(0, 5)
+          .map((m) => m.id)
+          .join(', ')})`,
+      );
+    return {
+      id: 'ledger.balance',
+      area: 'ledger',
+      status: 'FAIL',
+      message: parts.join('; '),
+      fix: 'money was changed outside the ledger; restore from backup or post a reversal, then run ledger verify',
+    };
+  }
+  return {
+    id: 'ledger.balance',
+    area: 'ledger',
+    status: 'PASS',
+    message: `${trial.accounts} accounts balance to 0`,
+  };
+}
