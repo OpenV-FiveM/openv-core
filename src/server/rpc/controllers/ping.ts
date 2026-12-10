@@ -14,7 +14,7 @@ RegisterCommand(
     if (source !== 0) return;
     const target = Number(args[0]);
     const session = Number.isInteger(target) ? kernel.sessions.bySourceId(target) : null;
-    if (!session) return console.log(`usage: ${KERNEL_COMMANDS.ping} <source>  (see openv:sessions)`);
+    if (!session) return console.log(`usage: ${KERNEL_COMMANDS.ping} <source>  (see sessions)`);
     const started = kernel.now();
     const result = await callClient(KERNEL_RPCS.probe, session.sessionId, null);
     console.log(

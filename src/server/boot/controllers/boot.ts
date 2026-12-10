@@ -57,7 +57,7 @@ async function boot(): Promise<void> {
 
   const report = await runDoctor();
   for (const line of formatReport(report)) console.log(line);
-  log.info(kernel.state === 'ready' ? 'ready' : 'NOT ready: run openv:doctor after fixing the FAIL lines');
+  log.info(kernel.state === 'ready' ? 'ready' : 'NOT ready: run doctor after fixing the FAIL lines');
 }
 
 void boot().catch((error: unknown) => {

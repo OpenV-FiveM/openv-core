@@ -1,7 +1,7 @@
 import { KERNEL_COMMANDS } from '@openv/contracts';
 import { kernel } from '../../../runtime/kernel.ts';
 
-/** `openv:sessions`: lists live sessions. Server console only in Phase 1. */
+/** `sessions`: lists live sessions. Server console only in Phase 1. */
 RegisterCommand(
   KERNEL_COMMANDS.sessions,
   (source: number) => {

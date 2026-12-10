@@ -9,7 +9,7 @@ interface ProbeRow {
   charset: unknown;
 }
 
-/** One query for `openv:doctor`: database clock, session time-zone offset and default charset. */
+/** One query for `doctor`: database clock, session time-zone offset and default charset. */
 export async function probeDatabase(
   db: DbAdapter,
   now: () => number,

@@ -11,7 +11,7 @@ RegisterCommand(
     const [target, key, ...rest] = args;
     const player = Number(target);
     if (!Number.isInteger(player) || !kernel.sessions.bySourceId(player)) {
-      return console.log(`usage: ${KERNEL_COMMANDS.state} <source> [key value]  (see openv:sessions)`);
+      return console.log(`usage: ${KERNEL_COMMANDS.state} <source> [key value]  (see sessions)`);
     }
     if (key) {
       const raw = rest.join(' ');

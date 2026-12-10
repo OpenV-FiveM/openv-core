@@ -41,7 +41,7 @@ export class MigrationRunner {
       : err(created.reason, created.message ?? 'could not create ov_schema_migrations');
   }
 
-  /** The last outcome per resource, for `openv:doctor`. */
+  /** The last outcome per resource, for `doctor`. */
   results(): ReadonlyMap<string, MigrationOutcome> {
     return this.outcomes;
   }

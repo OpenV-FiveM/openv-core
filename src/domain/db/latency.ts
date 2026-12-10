@@ -1,4 +1,4 @@
-/** Fixed-size window of recent query latencies for p50 / p95 in `openv:doctor`. */
+/** Fixed-size window of recent query latencies for p50 / p95 in `doctor`. */
 export class LatencyWindow {
   private readonly samples: number[] = [];
   private next = 0;

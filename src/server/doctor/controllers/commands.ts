@@ -5,7 +5,7 @@ import { runDoctor } from '../services/doctor.ts';
 
 const log = createLogger('doctor');
 
-/** `openv:doctor [--json]`: server console only in Phase 1 (staff access arrives with RBAC storage). */
+/** `doctor [--json]`: server console only in Phase 1 (staff access arrives with RBAC storage). */
 RegisterCommand(
   KERNEL_COMMANDS.doctor,
   (source: number, args: string[]) => {

@@ -3,7 +3,7 @@ import { callServer, registerRpc } from '../rpc/client.ts';
 
 registerRpc(KERNEL_RPCS.probe, () => null);
 
-// F8: `openv:ping [count]`. A count above the rate limit (10 at once) shows `rate_limited` answers.
+// F8: `ping [count]`. A count above the rate limit (10 at once) shows `rate_limited` answers.
 RegisterCommand(
   KERNEL_COMMANDS.ping,
   async (_source: number, args: string[]) => {
