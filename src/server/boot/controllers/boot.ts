@@ -3,6 +3,7 @@ import { withDeadline } from '../../../domain/db/deadline.ts';
 import { oxmysql } from '../../../runtime/db/oxmysql.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { seedSystemAccounts } from '../../../runtime/ledger/ledger.ts';
+import { loadRbac } from '../../../runtime/rbac/rbac.ts';
 import { createLogger } from '../../../runtime/log.ts';
 import { runDoctor } from '../../doctor/services/doctor.ts';
 import { resumeSessions } from '../../session/services/sessions.ts';
@@ -50,6 +51,7 @@ async function boot(): Promise<void> {
       const migrated = await kernel.migrations.migrate(GetCurrentResourceName());
       if (!migrated.ok) fail(`migrations: ${migrated.reason}`);
       else if (!(await seedSystemAccounts())) fail('could not create the system ledger accounts');
+      else if (!(await loadRbac())) fail('could not load permission roles');
       else {
         kernel.settle('ready');
         await resumeSessions();

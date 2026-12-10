@@ -280,3 +280,30 @@ export function checkLedger(
     message: `${trial.accounts} accounts balance to 0`,
   };
 }
+
+export function checkRbac(roleCount: number, owners: number): DoctorCheck {
+  if (roleCount === 0) {
+    return {
+      id: 'rbac.roles',
+      area: 'rbac',
+      status: 'FAIL',
+      message: 'no permission roles are loaded',
+      fix: 'restart openv-core; migration 0004 creates the starting roles',
+    };
+  }
+  if (owners === 0) {
+    return {
+      id: 'rbac.roles',
+      area: 'rbac',
+      status: 'WARN',
+      message: `${roleCount} roles, but nobody holds the owner role`,
+      fix: 'join the server, then in the console: role add <your server id> owner',
+    };
+  }
+  return {
+    id: 'rbac.roles',
+    area: 'rbac',
+    status: 'PASS',
+    message: `${roleCount} roles, ${owners} owner${owners === 1 ? '' : 's'}`,
+  };
+}

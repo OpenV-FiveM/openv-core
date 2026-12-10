@@ -22,6 +22,7 @@ import { LogThrottle, payloadSize } from '../../domain/rpc/throttle.ts';
 import { TimedActions } from '../../domain/rpc/timed.ts';
 import { kernel } from '../kernel.ts';
 import { createLogger } from '../log.ts';
+import { check } from '../rbac/rbac.ts';
 import { record } from '../telemetry/telemetry.ts';
 
 /**
@@ -164,6 +165,17 @@ async function handleRpc(source: number, raw: unknown): Promise<void> {
     reject('rate_limited', session.sessionId, { name, sessionId: session.sessionId });
     return fail('rate_limited');
   }
+  if (
+    entry.def.permission &&
+    !(await check({ console: false, accountId: session.account.id }, entry.def.permission)).allowed
+  ) {
+    reject('forbidden', session.sessionId, {
+      name,
+      sessionId: session.sessionId,
+      node: entry.def.permission,
+    });
+    return fail('forbidden');
+  }
   const input = entry.def.input.safeParse(payload);
   if (!input.success) {
     reject('invalid_input', session.sessionId, { name, sessionId: session.sessionId });
@@ -186,7 +198,7 @@ async function handleRpc(source: number, raw: unknown): Promise<void> {
   reply(source, { id, ok: true, data: output.data });
 }
 
-function handleEvent(source: number, raw: unknown): void {
+async function handleEvent(source: number, raw: unknown): Promise<void> {
   const message = eventMessageSchema.safeParse(raw);
   if (!message.success) return reject('invalid_request', `source:${source}`, { source });
   const { name, payload } = message.data;
@@ -200,6 +212,16 @@ function handleEvent(source: number, raw: unknown): void {
   const { def } = list[0]!;
   if (!limiter.allow(session.sessionId, name, def.rateLimit ?? RPC_DEFAULTS.eventLimit, kernel.now())) {
     return reject('rate_limited', session.sessionId, { name, sessionId: session.sessionId });
+  }
+  if (
+    def.permission &&
+    !(await check({ console: false, accountId: session.account.id }, def.permission)).allowed
+  ) {
+    return reject('forbidden', session.sessionId, {
+      name,
+      sessionId: session.sessionId,
+      node: def.permission,
+    });
   }
   const parsed = def.payload.safeParse(payload);
   if (!parsed.success)
@@ -239,7 +261,10 @@ onNet(NET_EVENTS.rpc, (raw: unknown) => {
   const src = Number(source);
   handleRpc(src, raw).catch((error: unknown) => log.error('rpc pipeline crashed', { error }));
 });
-onNet(NET_EVENTS.event, (raw: unknown) => handleEvent(Number(source), raw));
+onNet(NET_EVENTS.event, (raw: unknown) => {
+  const src = Number(source);
+  handleEvent(src, raw).catch((error: unknown) => log.error('event pipeline crashed', { error }));
+});
 onNet(NET_EVENTS.rpcReply, (raw: unknown) => handleReply(Number(source), raw));
 
 // ---------------------------------------------------------------- kernel API

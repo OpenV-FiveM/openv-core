@@ -5,6 +5,7 @@ import { kernel } from '../../../runtime/kernel.ts';
 import { createLogger } from '../../../runtime/log.ts';
 import { forgetSession } from '../../../runtime/rpc/server.ts';
 import { forgetPlayerState } from '../../../runtime/state/guard.ts';
+import { forgetAccount } from '../../../runtime/rbac/rbac.ts';
 import { flush, record } from '../../../runtime/telemetry/telemetry.ts';
 import { upsertAccount } from './accounts.ts';
 
@@ -83,6 +84,7 @@ export async function endSession(
 
   forgetSession(sessionId);
   forgetPlayerState(session.source);
+  forgetAccount(session.account.id);
   const failures = await kernel.teardown.releaseSession(sessionId);
   for (const failure of failures) {
     log.error('teardown failed', {

@@ -4,6 +4,7 @@ import {
   checkAdapter,
   checkDiscord,
   checkLedger,
+  checkRbac,
   checkDatabase,
   checkMigrations,
   checkSecurityConvars,
@@ -11,6 +12,8 @@ import {
 } from '../../../domain/doctor/checks.ts';
 import { balanceMismatches, trialBalance } from '../../../runtime/db/ledger.ts';
 import { probeDatabase } from '../../../runtime/db/probe.ts';
+import { membersOfRole } from '../../../runtime/db/rbac.ts';
+import { roleList } from '../../../runtime/rbac/rbac.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { discordStatus } from '../../../runtime/telemetry/discord.ts';
 import { telemetryStatus } from '../../../runtime/telemetry/telemetry.ts';
@@ -55,6 +58,8 @@ export async function runDoctor(): Promise<DoctorReport> {
     const trial = await trialBalance(kernel.db);
     const mismatches = await balanceMismatches(kernel.db);
     if (trial.ok && mismatches.ok) checks.push(checkLedger(trial.value, mismatches.value));
+    const owners = await membersOfRole(kernel.db, 'owner');
+    if (owners.ok) checks.push(checkRbac(roleList().length, owners.value.length));
   }
 
   checks.push(checkSecurityConvars((name) => GetConvar(name, '')));

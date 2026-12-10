@@ -32,6 +32,11 @@ const dbLevel = parseLevel(
 );
 
 const CHANNEL_OF: Partial<Record<TelemetryEventName, DiscordChannel>> = {
+  'rbac:granted': 'admin',
+  'rbac:revoked': 'admin',
+  'rbac:roleAssigned': 'admin',
+  'rbac:roleRemoved': 'admin',
+  'rbac:overrideExpired': 'admin',
   'session:started': 'connection',
   'session:ended': 'connection',
   'rpc:rejected': 'security',
