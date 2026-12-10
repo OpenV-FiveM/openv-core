@@ -76,15 +76,25 @@ onNet(NET_EVENTS.event, (raw: unknown) => {
 export function registerRpc<D extends RpcDefinition>(
   def: D,
   handler: (input: z.output<D['input']>) => z.input<D['output']> | Promise<z.input<D['output']>>,
-): void {
-  rpcs.set(def.name, { def, handler: handler as Handler });
+): () => void {
+  const entry = { def, handler: handler as Handler };
+  rpcs.set(def.name, entry);
+  return () => {
+    if (rpcs.get(def.name) === entry) rpcs.delete(def.name);
+  };
 }
 
 export function registerEvent<D extends EventDefinition>(
   def: D,
   handler: (payload: z.output<D['payload']>) => void | Promise<void>,
-): void {
-  events.set(def.name, [...(events.get(def.name) ?? []), { def, handler: handler as Handler }]);
+): () => void {
+  const entry = { def, handler: handler as Handler };
+  events.set(def.name, [...(events.get(def.name) ?? []), entry]);
+  return () =>
+    events.set(
+      def.name,
+      (events.get(def.name) ?? []).filter((e) => e !== entry),
+    );
 }
 
 export async function callServer<D extends RpcDefinition>(

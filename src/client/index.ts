@@ -2,3 +2,4 @@
 import './diagnostics/errors.ts';
 import './diagnostics/commands.ts';
 import './spatial/zones.ts';
+import './api/install.ts';

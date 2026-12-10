@@ -43,6 +43,10 @@ async function load(): Promise<void> {
   }
 }
 
+/** Zones the client believes it is in (a UX hint; the server decides). */
+export const insideZones = (): string[] => [...inside];
+export const isInside = (id: string): boolean => inside.has(id);
+
 function check(): number {
   const [x = 0, y = 0, z = 0] = GetEntityCoords(PlayerPedId(), false) as number[];
   const point = { x, y, z };

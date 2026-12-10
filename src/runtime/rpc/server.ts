@@ -341,3 +341,9 @@ export function forgetSession(sessionId: SessionId): void {
   timed.forgetSession(sessionId);
   rejections.forget(`${sessionId}|`);
 }
+
+/** For SDK handlers, whose context crosses a resource boundary as plain data. */
+export const startTimedAction = (sessionId: SessionId, key: string, durationMs: number): void =>
+  timed.start(sessionId, key, durationMs, kernel.now());
+export const completeTimedAction = (sessionId: SessionId, key: string) =>
+  timed.complete(sessionId, key, kernel.now());

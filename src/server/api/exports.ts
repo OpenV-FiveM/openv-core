@@ -1,0 +1,172 @@
+import {
+  resourcePrincipal,
+  TELEMETRY_EVENTS,
+  ULID_PATTERN,
+  type CorrelationId,
+  type HandlerContext,
+  type HandlerOutcome,
+  type KernelServerExports,
+  type RpcContext,
+  type SessionId,
+} from '@openv/contracts';
+import { err, ok } from '@openv/shared';
+import { publishedValues } from '../../runtime/config/config.ts';
+import { kernel } from '../../runtime/kernel.ts';
+import { createLogger } from '../../runtime/log.ts';
+import { listAccounts, openAccount, reverse, systemAccount, transfer } from '../../runtime/ledger/ledger.ts';
+import { check } from '../../runtime/rbac/rbac.ts';
+import { findEvent, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
+import {
+  callClient,
+  completeTimedAction,
+  emitClient,
+  registerEvent,
+  registerRpc,
+  startTimedAction,
+} from '../../runtime/rpc/server.ts';
+import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/spatial.ts';
+import { setState } from '../../runtime/state/guard.ts';
+import { record } from '../../runtime/telemetry/telemetry.ts';
+
+/** A kernel export with the calling resource added in front (docs/reference/sdk.md). */
+type WithResource<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R ? (resource: string, ...args: A) => R : never;
+};
+
+const plain = (ctx: RpcContext): HandlerContext => ({
+  source: ctx.source,
+  sessionId: ctx.sessionId,
+  accountId: ctx.accountId,
+  characterId: ctx.characterId,
+  principal: ctx.principal,
+  correlationId: ctx.correlationId,
+  name: ctx.name,
+});
+
+const failed = (resource: string, name: string) =>
+  new Error(`handler in ${resource} failed for ${name} (see that resource's log)`);
+
+const correlation = (given: CorrelationId | undefined): CorrelationId =>
+  given && ULID_PATTERN.test(given) ? given : (kernel.newId() as CorrelationId);
+
+const MODULE_BLOCKED = /^(mint|sink)\.|^reversal$/;
+
+export const serverApi: WithResource<KernelServerExports> = {
+  rpcRegister(resource, name, handler) {
+    const def = findRpc(name);
+    if (!def) return err(knownMessage(name) ? 'wrong_kind' : 'unknown_name');
+    registerRpc(
+      def,
+      async (input, ctx) => {
+        const outcome: HandlerOutcome = await handler(input, plain(ctx));
+        if (!outcome.ok) throw failed(resource, name);
+        return outcome.value as never;
+      },
+      resource,
+    );
+    return ok(true);
+  },
+
+  rpcOn(resource, name, handler) {
+    const def = findEvent(name);
+    if (!def) return err(knownMessage(name) ? 'wrong_kind' : 'unknown_name');
+    registerEvent(
+      def,
+      async (payload, ctx) => {
+        const outcome = await handler(payload, plain(ctx));
+        if (!outcome.ok) throw failed(resource, name);
+      },
+      resource,
+    );
+    return ok(true);
+  },
+
+  async rpcCall(_resource, name, source, input) {
+    const def = findRpc(name);
+    if (!def) return { ok: false, error: 'no_handler' };
+    const session = kernel.sessions.bySourceId(source);
+    if (!session) return { ok: false, error: 'no_session' };
+    if (!def.input.safeParse(input).success) return { ok: false, error: 'invalid_input' };
+    return callClient(def, session.sessionId, input as never);
+  },
+
+  rpcEmit(_resource, name, source, payload) {
+    const def = findEvent(name);
+    if (!def) return err(knownMessage(name) ? 'wrong_kind' : 'unknown_name');
+    const session = kernel.sessions.bySourceId(source);
+    if (!session) return err('no_session');
+    if (!def.payload.safeParse(payload).success)
+      return err('unknown_name', 'payload does not match the contract');
+    emitClient(def, session.sessionId, payload as never);
+    return ok(true);
+  },
+
+  rpcStartTimedAction: (_resource, sessionId, key, durationMs) =>
+    startTimedAction(sessionId as SessionId, key, durationMs),
+  rpcCompleteTimedAction: (_resource, sessionId, key) => completeTimedAction(sessionId as SessionId, key),
+
+  async permHas(_resource, source, node) {
+    const session = kernel.sessions.bySourceId(source);
+    if (!session) return false;
+    return (await check({ console: false, accountId: session.account.id }, node)).allowed;
+  },
+
+  async ledgerTransfer(resource, request) {
+    if (MODULE_BLOCKED.test(request.category)) return err('forbidden_category');
+    const [mint, sink] = await Promise.all([systemAccount('system_mint'), systemAccount('system_sink')]);
+    const system = new Set([mint, sink].filter((id) => id !== null));
+    if (system.has(request.from) || system.has(request.to)) return err('forbidden_category');
+    return transfer({
+      from: request.from,
+      to: request.to,
+      gross: request.gross,
+      category: request.category,
+      memo: request.memo,
+      actor: resourcePrincipal(resource),
+      idempotencyKey: request.idempotencyKey?.slice(0, 64) || kernel.newId(),
+      correlationId: correlation(request.correlationId),
+    });
+  },
+
+  ledgerReverse: (resource, request) =>
+    reverse({
+      transactionId: request.transactionId,
+      memo: request.memo,
+      actor: resourcePrincipal(resource),
+      idempotencyKey: request.idempotencyKey?.slice(0, 64) || kernel.newId(),
+      correlationId: correlation(request.correlationId),
+    }),
+
+  ledgerOpenAccount: (resource, owner, kind) =>
+    openAccount(owner, kind, resourcePrincipal(resource), kernel.newId() as CorrelationId),
+
+  ledgerAccounts: (_resource, owner) => listAccounts(owner),
+
+  configPublished(_resource, namespace) {
+    const values = publishedValues(namespace);
+    return values.ok ? ok([...values.value]) : values;
+  },
+
+  zonesOfPlayer: (_resource, source) => zonesOfPlayer(source),
+  zonesContain: (_resource, source, id) => isPlayerInZone(source, id),
+  zonesAt: (_resource, point, bucket) => zonesAt(point, bucket),
+
+  stateSet: (resource, target, key, value) => setState(resource, target, key, value),
+
+  telemetryRecord(resource, name, input) {
+    if (!(name in TELEMETRY_EVENTS)) return err('unknown_name');
+    record(name, {
+      correlationId: correlation(input.correlationId),
+      actor: resourcePrincipal(resource),
+      subject: input.subject ?? null,
+      sessionId: input.sessionId ?? null,
+      data: input.data ?? null,
+    });
+    return ok(true);
+  },
+
+  logWrite(resource, level, scope, message, fields) {
+    const log = createLogger(`${resource}:${scope}`.slice(0, 64));
+    (level === 'debug' ? log.info : log[level])(message, fields ?? undefined);
+  },
+};
