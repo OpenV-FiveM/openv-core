@@ -1,0 +1,15 @@
+{
+  "name": "openv-core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p src/domain"
+  },
+  "dependencies": {
+    "@openv/contracts": "workspace:*",
+    "@openv/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@openv/tooling": "workspace:*"
+  }
+}

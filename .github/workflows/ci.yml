@@ -1,0 +1,57 @@
+# Builds this resource inside the OpenV hub workspace (docs/01-workspace-and-tooling.md §1.1, rule 4).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+env:
+  RESOURCE: openv-core
+  GROUP: '[core]'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the hub
+        uses: actions/checkout@v4
+        with:
+          repository: OpenV-FiveM/openv
+          path: hub
+
+      - name: Check out this resource in place of its submodule
+        uses: actions/checkout@v4
+        with:
+          path: hub/framework/resources/${{ env.GROUP }}/${{ env.RESOURCE }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        working-directory: hub/framework
+        run: |
+          corepack enable
+          pnpm install --no-frozen-lockfile
+
+      - name: Check, test, build
+        working-directory: hub/framework
+        run: |
+          pnpm check
+          pnpm test
+          pnpm build "$RESOURCE"
+
+      - name: Attach a ready-to-run zip to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: hub/server-data/resources/${{ env.GROUP }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -r "$RESOURCE-$GITHUB_REF_NAME.zip" "$RESOURCE"
+          gh release create "$GITHUB_REF_NAME" "$RESOURCE-$GITHUB_REF_NAME.zip" \
+            --repo "$GITHUB_REPOSITORY" --title "$RESOURCE $GITHUB_REF_NAME" --generate-notes
