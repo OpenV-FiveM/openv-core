@@ -1,0 +1,8 @@
+{
+  "extends": "../../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["@citizenfx/server", "node"]
+  },
+  "include": ["./**/*.ts", "../runtime/**/*.ts", "../domain/**/*.ts", "../shared/**/*.ts"],
+  "exclude": ["../domain/**/*.test.ts"]
+}

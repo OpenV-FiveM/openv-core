@@ -1,0 +1,51 @@
+import type { DoctorCheck, DoctorReport } from '@openv/contracts';
+import {
+  buildReport,
+  checkAdapter,
+  checkDatabase,
+  checkMigrations,
+  checkSecurityConvars,
+} from '../../../domain/doctor/checks.ts';
+import { probeDatabase } from '../../../runtime/db/probe.ts';
+import { kernel } from '../../../runtime/kernel.ts';
+
+/** Runs every doctor check (docs/02-core-kernel-spec.md §9.1). More areas join as their subsystems land. */
+export async function runDoctor(): Promise<DoctorReport> {
+  const checks: DoctorCheck[] = [];
+
+  if (kernel.state === 'failed') {
+    checks.push({
+      id: 'kernel.boot',
+      area: 'kernel',
+      status: 'FAIL',
+      message: `openv-core did not finish booting: ${kernel.failure ?? 'unknown reason'}`,
+      fix: 'fix the FAIL lines below, then restart openv-core',
+    });
+  }
+
+  const probe = await probeDatabase(kernel.db, kernel.now);
+  checks.push(
+    ...checkDatabase(
+      probe.ok ? probe.value : null,
+      probe.ok ? null : (probe.message ?? probe.reason),
+      kernel.now(),
+    ),
+  );
+  checks.push(checkAdapter(kernel.db.health()));
+
+  const outcomes = kernel.migrations.results();
+  if (outcomes.size === 0) {
+    checks.push({
+      id: 'migrations.openv-core',
+      area: 'migrations',
+      status: 'FAIL',
+      message: 'openv-core migrations have not run',
+      fix: 'the database was unreachable at boot; fix it and restart openv-core',
+    });
+  }
+  for (const [resource, outcome] of outcomes) checks.push(checkMigrations(resource, outcome));
+
+  checks.push(checkSecurityConvars((name) => GetConvar(name, '')));
+
+  return buildReport(checks, kernel.now());
+}

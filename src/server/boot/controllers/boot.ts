@@ -1,0 +1,53 @@
+import { formatReport } from '../../../domain/doctor/checks.ts';
+import { withDeadline } from '../../../domain/db/deadline.ts';
+import { oxmysql } from '../../../runtime/db/oxmysql.ts';
+import { kernel } from '../../../runtime/kernel.ts';
+import { createLogger } from '../../../runtime/log.ts';
+import { runDoctor } from '../../doctor/services/doctor.ts';
+
+const log = createLogger('boot');
+
+function fail(reason: string): void {
+  kernel.state = 'failed';
+  kernel.failure = reason;
+  log.error(`boot failed: ${reason}`);
+}
+
+/**
+ * Boot order (docs/02-core-kernel-spec.md §0): oxmysql connection → schema table → kernel migrations → doctor
+ * summary. Later steps (caches, RPC transport) join as their subsystems land.
+ */
+async function boot(): Promise<void> {
+  log.info('starting');
+
+  let connecting: Promise<boolean>;
+  try {
+    connecting = oxmysql().awaitConnection();
+  } catch (error) {
+    connecting = Promise.reject(error);
+  }
+  const connected = await withDeadline(connecting, kernel.dbConfig.connectTimeoutMs, kernel.timers);
+  if (connected.kind !== 'ok') {
+    fail(
+      connected.kind === 'timeout'
+        ? `no database connection after ${kernel.dbConfig.connectTimeoutMs} ms`
+        : `oxmysql is not available (${connected.error instanceof Error ? connected.error.message : String(connected.error)})`,
+    );
+  } else {
+    const schema = await kernel.migrations.bootstrap();
+    if (!schema.ok) fail(`cannot create ov_schema_migrations: ${schema.message ?? schema.reason}`);
+    else {
+      const migrated = await kernel.migrations.migrate(GetCurrentResourceName());
+      if (!migrated.ok) fail(`migrations: ${migrated.reason}`);
+      else kernel.state = 'ready';
+    }
+  }
+
+  const report = await runDoctor();
+  for (const line of formatReport(report)) console.log(line);
+  log.info(kernel.state === 'ready' ? 'ready' : 'NOT ready: run openv:doctor after fixing the FAIL lines');
+}
+
+void boot().catch((error: unknown) => {
+  fail(error instanceof Error ? error.message : String(error));
+});

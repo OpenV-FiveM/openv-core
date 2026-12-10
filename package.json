@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p src/domain"
+    "typecheck": "tsc -p src/domain && tsc -p src/server"
   },
   "dependencies": {
     "@openv/contracts": "workspace:*",
