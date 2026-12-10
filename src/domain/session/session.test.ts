@@ -1,4 +1,4 @@
-import type { Account, AccountId, CorrelationId, SessionId } from '@openv/contracts';
+import type { Account, AccountId, CharacterId, CorrelationId, SessionId } from '@openv/contracts';
 import { describe, expect, it } from 'vitest';
 import { TeardownRegistry } from '../teardown/registry.ts';
 import { cleanPlayerName, readPlayerIds } from './identifiers.ts';
@@ -27,6 +27,17 @@ describe('readPlayerIds', () => {
 });
 
 describe('SessionRegistry', () => {
+  it('binds and clears a character only from selection', () => {
+    const registry = new SessionRegistry();
+    registry.start({ sessionId: sid('B'), source: 2, account: account(2), startedAt: 0, correlationId: cid });
+    expect(registry.bind(sid('B'), 7 as CharacterId)).toBe(false);
+    expect(registry.transition(sid('B'), 'selecting')).toBe(true);
+    expect(registry.bind(sid('B'), 7 as CharacterId)).toBe(true);
+    expect(registry.get(sid('B'))).toMatchObject({ state: 'active', characterId: 7 });
+    expect(registry.bind(sid('B'), null)).toBe(true);
+    expect(registry.get(sid('B'))).toMatchObject({ state: 'selecting', characterId: null });
+  });
+
   it('follows the state machine', () => {
     expect(canTransition('connecting', 'joined')).toBe(true);
     expect(canTransition('joined', 'active')).toBe(false);

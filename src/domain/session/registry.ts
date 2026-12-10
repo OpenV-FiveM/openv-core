@@ -1,4 +1,4 @@
-import type { Account, CorrelationId, Session, SessionId, SessionState } from '@openv/contracts';
+import type { Account, CharacterId, CorrelationId, Session, SessionId, SessionState } from '@openv/contracts';
 
 /** Allowed moves (docs/02-core-kernel-spec.md §1.2). Any state may drop; `closed` is final. */
 const NEXT: Record<SessionState, readonly SessionState[]> = {
@@ -63,6 +63,15 @@ export class SessionRegistry {
     session.state = to;
     if (to === 'dropping') this.bySource.delete(session.source);
     if (to === 'closed') this.forget(sessionId);
+    return true;
+  }
+
+  /** Binds a character (`selecting → active`) or clears it (`active → selecting`). */
+  bind(sessionId: SessionId, characterId: CharacterId | null): boolean {
+    const session = this.sessions.get(sessionId);
+    if (!session) return false;
+    if (!this.transition(sessionId, characterId === null ? 'selecting' : 'active')) return false;
+    session.characterId = characterId;
     return true;
   }
 

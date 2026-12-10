@@ -8,6 +8,7 @@ import { forgetPlayerState } from '../../../runtime/state/guard.ts';
 import { forgetAccount } from '../../../runtime/rbac/rbac.ts';
 import { flush, record } from '../../../runtime/telemetry/telemetry.ts';
 import { upsertAccount } from './accounts.ts';
+import { enterSelection } from '../../../runtime/characters/play.ts';
 
 const log = createLogger('session');
 
@@ -68,6 +69,7 @@ export async function startSession(
     sessionId,
     data: { name: account.name },
   });
+  enterSelection(source);
   return session;
 }
 

@@ -97,3 +97,53 @@ export async function softDeleteCharacter(
   );
   return affected.ok ? ok(affected.value > 0) : affected;
 }
+
+export async function findOwnedCharacter(
+  db: DbAdapter,
+  accountId: number,
+  id: number,
+): Promise<Result<StoredCharacter | null, DbFailure>> {
+  const row = await db.single<Row>(
+    'SELECT ' + COLUMNS + ' FROM ov_characters WHERE id = ? AND account_id = ? AND deleted_at IS NULL',
+    [id, accountId],
+  );
+  if (!row.ok) return row;
+  return ok(row.value ? toCharacter(row.value) : null);
+}
+
+export interface PlayState {
+  position: { x: number; y: number; z: number; heading: number } | null;
+  health: number;
+  armour: number;
+}
+
+export async function loadPlayState(db: DbAdapter, id: number): Promise<Result<PlayState, DbFailure>> {
+  const row = await db.single<{ position: unknown; health: number; armour: number }>(
+    'SELECT position, health, armour FROM ov_characters WHERE id = ?',
+    [id],
+  );
+  if (!row.ok) return row;
+  const raw =
+    typeof row.value?.position === 'string' ? JSON.parse(row.value.position) : (row.value?.position ?? null);
+  return ok({
+    position: raw as PlayState['position'],
+    health: Number(row.value?.health ?? 200),
+    armour: Number(row.value?.armour ?? 0),
+  });
+}
+
+/** `position: null` keeps the stored one (the character is inside an instance). */
+export async function savePlayState(
+  db: DbAdapter,
+  id: number,
+  state: PlayState,
+): Promise<Result<number, DbFailure>> {
+  return db.update(
+    'UPDATE ov_characters SET position = COALESCE(?, position), health = ?, armour = ? WHERE id = ?',
+    [state.position ? JSON.stringify(state.position) : null, state.health, state.armour, id],
+  );
+}
+
+export async function markPlayed(db: DbAdapter, id: number, now: number): Promise<Result<number, DbFailure>> {
+  return db.update('UPDATE ov_characters SET last_played_at = ? WHERE id = ?', [sqlTime(now), id]);
+}
