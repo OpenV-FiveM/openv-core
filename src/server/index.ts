@@ -14,5 +14,6 @@ import './ledger/controllers/commands.ts';
 import './rbac/controllers/commands.ts';
 import './config/controllers/commands.ts';
 import './spatial/controllers/zones.ts';
+import './routing/controllers/buckets.ts';
 import './api/install.ts';
 import './boot/controllers/boot.ts';

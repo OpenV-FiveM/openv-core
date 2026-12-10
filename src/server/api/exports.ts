@@ -24,6 +24,15 @@ import {
   registerRpc,
   startTimedAction,
 } from '../../runtime/rpc/server.ts';
+import {
+  bucketOf,
+  createBucket,
+  findNamedBucket,
+  moveEntity,
+  movePlayer,
+  namedBucket,
+  releaseBucket,
+} from '../../runtime/routing/routing.ts';
 import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/spatial.ts';
 import { setState } from '../../runtime/state/guard.ts';
 import { record } from '../../runtime/telemetry/telemetry.ts';
@@ -150,6 +159,20 @@ export const serverApi: WithResource<KernelServerExports> = {
   zonesOfPlayer: (_resource, source) => zonesOfPlayer(source),
   zonesContain: (_resource, source, id) => isPlayerInZone(source, id),
   zonesAt: (_resource, point, bucket) => zonesAt(point, bucket),
+
+  routingCreate: (resource, options) => createBucket(resource, options ?? {}),
+  routingNamed: (resource, name, options) => namedBucket(resource, String(name).slice(0, 64), options ?? {}),
+  routingFind: (_resource, name) => findNamedBucket(name),
+  routingBucketOf: (_resource, source) => bucketOf(source),
+  routingMovePlayer: (resource, source, bucket, correlationId) =>
+    movePlayer(
+      resourcePrincipal(resource),
+      source,
+      bucket,
+      correlation((correlationId ?? undefined) as CorrelationId | undefined),
+    ),
+  routingMoveEntity: (_resource, entity, bucket) => moveEntity(entity, bucket),
+  routingRelease: (resource, bucket) => releaseBucket(resource, bucket),
 
   stateSet: (resource, target, key, value) => setState(resource, target, key, value),
 
