@@ -17,15 +17,24 @@ function fail(reason: string): void {
  * Boot order (docs/02-core-kernel-spec.md §0): oxmysql connection → schema table → kernel migrations → sessions
  * (close rows left open by a crash, adopt players already online) → doctor summary. Later steps (caches, RPC transport) join as their subsystems land.
  */
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// oxmysql can be "started" a moment before its exports exist; retry until they do (or the deadline passes).
+async function waitForOxmysql(deadline: number): Promise<boolean> {
+  for (;;) {
+    try {
+      return await oxmysql().awaitConnection();
+    } catch (error) {
+      if (!String(error).includes('No such export') || kernel.now() >= deadline) throw error;
+      await sleep(250);
+    }
+  }
+}
+
 async function boot(): Promise<void> {
   log.info('starting');
 
-  let connecting: Promise<boolean>;
-  try {
-    connecting = oxmysql().awaitConnection();
-  } catch (error) {
-    connecting = Promise.reject(error);
-  }
+  const connecting = waitForOxmysql(kernel.now() + kernel.dbConfig.connectTimeoutMs);
   const connected = await withDeadline(connecting, kernel.dbConfig.connectTimeoutMs, kernel.timers);
   if (connected.kind !== 'ok') {
     fail(

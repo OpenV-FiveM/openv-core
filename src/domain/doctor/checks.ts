@@ -193,3 +193,60 @@ export function formatReport(report: DoctorReport): string[] {
   lines.push(`${report.status}: ${count('PASS')} pass, ${count('WARN')} warn, ${count('FAIL')} fail`);
   return lines;
 }
+
+export interface TelemetryStatus {
+  queuedEvents: number;
+  queuedLogs: number;
+  droppedEvents: number;
+  droppedLogs: number;
+  lastFailure: string | null;
+}
+
+export function checkTelemetry(status: TelemetryStatus): DoctorCheck {
+  const dropped = status.droppedEvents + status.droppedLogs;
+  if (dropped > 0 || status.lastFailure) {
+    return {
+      id: 'telemetry.storage',
+      area: 'telemetry',
+      status: dropped > 0 ? 'FAIL' : 'WARN',
+      message: `${status.queuedEvents} events and ${status.queuedLogs} log lines waiting, ${dropped} dropped${status.lastFailure ? `, last write failed (${status.lastFailure})` : ''}`,
+      fix: 'fix the database connection; waiting entries are written as soon as it recovers',
+    };
+  }
+  return {
+    id: 'telemetry.storage',
+    area: 'telemetry',
+    status: 'PASS',
+    message: `storing events and log lines (${status.queuedEvents + status.queuedLogs} waiting)`,
+  };
+}
+
+export function checkDiscord(status: {
+  production: boolean;
+  channels: readonly string[];
+  dropped: number;
+}): DoctorCheck {
+  if (!status.production) {
+    return {
+      id: 'telemetry.discord',
+      area: 'telemetry',
+      status: 'PASS',
+      message: 'development: Discord posts are off',
+    };
+  }
+  if (status.channels.length === 0) {
+    return {
+      id: 'telemetry.discord',
+      area: 'telemetry',
+      status: 'WARN',
+      message: 'production, but no Discord webhooks are set',
+      fix: 'add set openv_webhook_log "<url>" (and other channels) to server.cfg',
+    };
+  }
+  return {
+    id: 'telemetry.discord',
+    area: 'telemetry',
+    status: status.dropped > 0 ? 'WARN' : 'PASS',
+    message: `posting to ${status.channels.join(', ')}${status.dropped > 0 ? `; ${status.dropped} messages dropped (too many at once)` : ''}`,
+  };
+}

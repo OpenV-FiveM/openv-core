@@ -22,6 +22,7 @@ import { LogThrottle, payloadSize } from '../../domain/rpc/throttle.ts';
 import { TimedActions } from '../../domain/rpc/timed.ts';
 import { kernel } from '../kernel.ts';
 import { createLogger } from '../log.ts';
+import { record } from '../telemetry/telemetry.ts';
 
 /**
  * The RPC multiplexer, server side (docs/02-core-kernel-spec.md §7). Pattern: Framework-V
@@ -80,6 +81,15 @@ function reject(failure: RpcFailure, who: string, fields: Record<string, unknown
   const line = { failure, ...fields, ...(suppressed > 0 ? { suppressed } : {}) };
   if (failure === 'handler_error' || failure === 'invalid_output') log.error('call failed', line);
   else log.warn('call rejected', line);
+  const sessionId = (fields.sessionId as SessionId | undefined) ?? null;
+  const session = sessionId ? kernel.sessions.get(sessionId) : null;
+  record('rpc:rejected', {
+    correlationId: (fields.correlationId as CorrelationId | undefined) ?? (kernel.newId() as CorrelationId),
+    actor: session ? `account:${session.account.id}` : null,
+    subject: typeof fields.name === 'string' ? fields.name : null,
+    sessionId,
+    data: { failure, ...(suppressed > 0 ? { suppressed } : {}) },
+  });
 }
 
 // ---------------------------------------------------------------- boundary checks

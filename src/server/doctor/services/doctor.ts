@@ -2,12 +2,16 @@ import type { DoctorCheck, DoctorReport } from '@openv/contracts';
 import {
   buildReport,
   checkAdapter,
+  checkDiscord,
   checkDatabase,
   checkMigrations,
   checkSecurityConvars,
+  checkTelemetry,
 } from '../../../domain/doctor/checks.ts';
 import { probeDatabase } from '../../../runtime/db/probe.ts';
 import { kernel } from '../../../runtime/kernel.ts';
+import { discordStatus } from '../../../runtime/telemetry/discord.ts';
+import { telemetryStatus } from '../../../runtime/telemetry/telemetry.ts';
 
 /** Runs every doctor check (docs/02-core-kernel-spec.md §9.1). More areas join as their subsystems land. */
 export async function runDoctor(): Promise<DoctorReport> {
@@ -46,6 +50,7 @@ export async function runDoctor(): Promise<DoctorReport> {
   for (const [resource, outcome] of outcomes) checks.push(checkMigrations(resource, outcome));
 
   checks.push(checkSecurityConvars((name) => GetConvar(name, '')));
+  checks.push(checkTelemetry(telemetryStatus()), checkDiscord(discordStatus()));
 
   return buildReport(checks, kernel.now());
 }

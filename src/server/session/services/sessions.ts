@@ -4,6 +4,7 @@ import { cleanPlayerName, readPlayerIds } from '../../../domain/session/identifi
 import { kernel } from '../../../runtime/kernel.ts';
 import { createLogger } from '../../../runtime/log.ts';
 import { forgetSession } from '../../../runtime/rpc/server.ts';
+import { flush, record } from '../../../runtime/telemetry/telemetry.ts';
 import { upsertAccount } from './accounts.ts';
 
 const log = createLogger('session');
@@ -59,6 +60,12 @@ export async function startSession(
     });
 
   log.info('session started', { sessionId, source, accountId: account.id, correlationId });
+  record('session:started', {
+    correlationId,
+    actor: `account:${account.id}`,
+    sessionId,
+    data: { name: account.name },
+  });
   return session;
 }
 
@@ -107,6 +114,12 @@ export async function endSession(
   kernel.sessions.transition(sessionId, 'closed');
   const minutes = Math.round((kernel.now() - session.startedAt) / 60_000);
   log.info('session ended', { sessionId, reason: endReason, minutes, correlationId: session.correlationId });
+  record('session:ended', {
+    correlationId: session.correlationId,
+    actor: `account:${session.account.id}`,
+    sessionId,
+    data: { name: session.account.name, reason: endReason, minutes, dropMessage },
+  });
 }
 
 /** Reads a player's identifiers (works with a connecting player's temporary id too) and loads their account. */
@@ -147,8 +160,9 @@ export async function resumeSessions(): Promise<void> {
 }
 
 /** openv-core is stopping: record every live session as ended. Best effort; the database call may not finish. */
-export function closeAllSessions(): void {
-  for (const session of kernel.sessions.list()) {
-    void endSession(session.sessionId, 'kernel_stopped', null, null);
-  }
+export async function closeAllSessions(): Promise<void> {
+  await Promise.all(
+    kernel.sessions.list().map((session) => endSession(session.sessionId, 'kernel_stopped', null, null)),
+  );
+  await flush();
 }

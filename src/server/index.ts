@@ -1,6 +1,8 @@
-// Entry file: imports only (AGENTS.md §7).
+// Entry file: imports only (AGENTS.md §7). Telemetry first, so every later log line reaches it.
+import '../runtime/telemetry/telemetry.ts';
 import './doctor/controllers/commands.ts';
 import './session/controllers/commands.ts';
 import './session/controllers/lifecycle.ts';
 import './rpc/controllers/ping.ts';
+import './telemetry/controllers/client-errors.ts';
 import './boot/controllers/boot.ts';
