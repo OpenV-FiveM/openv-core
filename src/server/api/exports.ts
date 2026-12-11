@@ -66,7 +66,7 @@ import {
 import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/spatial.ts';
 import { setState } from '../../runtime/state/guard.ts';
 import { flush, record } from '../../runtime/telemetry/telemetry.ts';
-import { accountEvents } from '../../runtime/db/telemetry.ts';
+import { accountEvents, searchEvents, type StoredEvent } from '../../runtime/db/telemetry.ts';
 import { accountsOfKind } from '../../runtime/db/ledger.ts';
 import { playing, playingOf, sourceOfStateId } from '../../runtime/characters/play.ts';
 import { findByStateId, listCharacters } from '../../runtime/db/characters.ts';
@@ -102,6 +102,23 @@ const correlation = (given: CorrelationId | undefined): CorrelationId =>
   given && ULID_PATTERN.test(given) ? given : (kernel.newId() as CorrelationId);
 
 const ACTIVITY_PAGE = 50;
+
+/** Up to a page of events for staff screens (details cut to 2 000 characters), and whether more exist. */
+function eventPage(stored: StoredEvent[]): { events: ActivityEvent[]; more: boolean } {
+  return {
+    events: stored.slice(0, ACTIVITY_PAGE).map((e) => ({
+      id: e.id,
+      stream: e.stream as ActivityEvent['stream'],
+      name: e.name,
+      correlationId: e.correlationId,
+      actor: e.actor,
+      subject: e.subject,
+      data: e.data && e.data.length > 2000 ? `${e.data.slice(0, 2000)}…` : e.data,
+      at: e.createdAt,
+    })),
+    more: stored.length > ACTIVITY_PAGE,
+  };
+}
 const MODULE_BLOCKED = /^(mint|sink)\.|^reversal$/;
 
 /** Config editing for a player: only openv-control-plane may ask, and the player's own permissions apply. */
@@ -269,20 +286,23 @@ export const serverApi: WithResource<KernelServerExports> = {
       stream: query.stream,
       limit: ACTIVITY_PAGE + 1,
     });
-    if (!events.ok) return events;
-    return ok({
-      events: events.value.slice(0, ACTIVITY_PAGE).map((e) => ({
-        id: e.id,
-        stream: e.stream as ActivityEvent['stream'],
-        name: e.name,
-        correlationId: e.correlationId,
-        actor: e.actor,
-        subject: e.subject,
-        data: e.data && e.data.length > 2000 ? `${e.data.slice(0, 2000)}…` : e.data,
-        at: e.createdAt,
-      })),
-      more: events.value.length > ACTIVITY_PAGE,
+    return events.ok ? ok(eventPage(events.value)) : events;
+  },
+  async telemetrySearch(resource, source, query) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return err('forbidden');
+    if (!(await check(actor.value, CONTROL_PLANE_PERMISSIONS.logsRead.node)).allowed) return err('forbidden');
+    await flush();
+    const events = await searchEvents(kernel.db, {
+      stream: query.stream,
+      name: query.name,
+      correlationId: query.correlationId,
+      who: query.who,
+      before: query.before === null ? null : Number(query.before),
+      after: query.after === null ? null : Number(query.after),
+      limit: ACTIVITY_PAGE + 1,
     });
+    return events.ok ? ok(eventPage(events.value)) : events;
   },
   async rbacRoles(resource, source) {
     const actor = await rbacReader(resource, source);

@@ -165,3 +165,60 @@ export async function accountEvents(
     })),
   );
 }
+
+export interface EventSearchQuery {
+  stream: string | null;
+  name: string | null;
+  correlationId: string | null;
+  who: string | null;
+  before: number | null;
+  after: number | null;
+  limit: number;
+}
+
+/** Every filter given must match; newest first. Only fixed SQL reaches the query; values are parameters. */
+export async function searchEvents(
+  db: DbAdapter,
+  q: EventSearchQuery,
+): Promise<Result<StoredEvent[], DbFailure>> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  const add = (sql: string, ...values: unknown[]) => {
+    where.push(sql);
+    params.push(...values);
+  };
+  if (q.stream !== null) add('stream = ?', q.stream);
+  if (q.name !== null) add('name = ?', q.name);
+  if (q.correlationId !== null) add('correlation_id = ?', q.correlationId);
+  if (q.who !== null) add('(actor = ? OR subject = ?)', q.who, q.who);
+  if (q.before !== null) add('id < ?', q.before);
+  if (q.after !== null) add('id > ?', q.after);
+  const rows = await db.query<{
+    id: number;
+    stream: string;
+    name: string;
+    correlation_id: string;
+    actor: string | null;
+    subject: string | null;
+    data: string | null;
+    created_at: unknown;
+  }>(
+    'SELECT id, stream, name, correlation_id, actor, subject, data, created_at FROM ov_telemetry_events' +
+      (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+      ' ORDER BY id DESC LIMIT ?',
+    [...params, q.limit],
+  );
+  if (!rows.ok) return rows;
+  return ok(
+    rows.value.map((r) => ({
+      id: Number(r.id),
+      stream: r.stream,
+      name: r.name,
+      correlationId: r.correlation_id,
+      actor: r.actor,
+      subject: r.subject,
+      data: r.data,
+      createdAt: parseSqlTime(r.created_at) ?? 0,
+    })),
+  );
+}
