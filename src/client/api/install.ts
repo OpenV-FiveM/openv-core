@@ -1,6 +1,14 @@
 import { KERNEL_CLIENT_EXPORTS, type HandlerOutcome, type KernelClientExports } from '@openv/contracts';
 import { err, ok } from '@openv/shared';
-import { findEvent, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
+import { findEvent, findKeybind, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
+import {
+  addKeybind,
+  disableKeybinds,
+  enableKeybinds,
+  forgetResource,
+  keyOf,
+  onKeybind,
+} from '../keybinds/registry.ts';
 import { callServer, emitServer, registerEvent, registerRpc } from '../rpc/client.ts';
 import { insideZones, isInside } from '../spatial/zones.ts';
 
@@ -16,6 +24,7 @@ const track = (resource: string, remove: () => void) =>
 on('onClientResourceStop', (resource: string) => {
   for (const remove of owned.get(resource) ?? []) remove();
   owned.delete(resource);
+  forgetResource(resource);
 });
 
 const unwrap = async (resource: string, name: string, outcome: Promise<HandlerOutcome>) => {
@@ -57,6 +66,21 @@ const clientApi: WithResource<KernelClientExports> = {
   },
   zonesInside: () => insideZones(),
   zonesContain: (_resource, id) => isInside(id),
+  keybindAdd(resource, id, down, up) {
+    const def = findKeybind(id);
+    if (!def) return err('unknown_name');
+    addKeybind(resource, def, down, up);
+    return ok(true);
+  },
+  keybindOn(resource, id, edge, handler) {
+    const def = findKeybind(id);
+    if (!def) return err('unknown_name');
+    onKeybind(resource, def, edge === 'up' ? 'up' : 'down', handler);
+    return ok(true);
+  },
+  keybindsDisable: (_resource, ids) => disableKeybinds(Array.isArray(ids) ? ids.map(String) : null),
+  keybindsEnable: () => enableKeybinds(),
+  keybindKey: (_resource, id) => keyOf(id),
 };
 
 const register = exports as unknown as (name: string, fn: (...args: unknown[]) => unknown) => void;
