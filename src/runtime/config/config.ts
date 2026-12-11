@@ -46,8 +46,13 @@ export interface ConfigNamespace<T> {
   info?: ConfigNamespaceInfo;
   /** Seed defaults in code, by key. A record stores only what differs from its key's default. */
   defaults?: Readonly<Record<string, T>>;
-  /** Cross-record checks run before publishing; return problems, empty when fine. */
-  validate?: (key: string, value: T, published: ReadonlyMap<string, T>) => string[] | Promise<string[]>;
+  /** Cross-record checks run before publishing (`actor` is who publishes); return problems, empty when fine. */
+  validate?: (
+    key: string,
+    value: T,
+    published: ReadonlyMap<string, T>,
+    actor: Actor,
+  ) => string[] | Promise<string[]>;
   /** Called with every published value (defaults included) after boot and after each publish. */
   apply: (values: ReadonlyMap<string, T>) => void;
 }
@@ -283,7 +288,7 @@ async function publishFrom(
 
   const others = valuesOf(entry);
   others.set(key, value.value);
-  const problems = entry.def.validate ? await entry.def.validate(key, value.value, others) : [];
+  const problems = entry.def.validate ? await entry.def.validate(key, value.value, others, actor) : [];
   if (problems.length > 0) return err('rejected', problems.join('; '));
 
   const now = kernel.now();

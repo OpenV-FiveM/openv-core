@@ -37,8 +37,8 @@ describe('roles', () => {
 
   it('rates patterns by the riskiest node they reach', () => {
     const declared: PermissionDefinition[] = [
-      { node: 'admin.players.reports.read', description: '', riskTier: 'low' },
-      { node: 'system.rbac.grants.manage', description: '', riskTier: 'critical' },
+      { node: 'admin.players.reports.read', label: '', description: '', riskTier: 'low' },
+      { node: 'system.rbac.grants.manage', label: '', description: '', riskTier: 'critical' },
     ];
     expect(riskTierOf('admin.players.reports.read', declared)).toBe('low');
     expect(riskTierOf('system.rbac.grants.manage', declared)).toBe('critical');

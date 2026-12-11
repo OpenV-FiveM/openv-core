@@ -7,6 +7,7 @@ import {
   CONTROL_PLANE_PERMISSIONS,
   type ConfigFailure,
   type RbacFailure,
+  type ActivityEvent,
   type CorrelationId,
   type HandlerContext,
   type HandlerOutcome,
@@ -63,9 +64,10 @@ import {
 } from '../../runtime/routing/routing.ts';
 import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/spatial.ts';
 import { setState } from '../../runtime/state/guard.ts';
-import { record } from '../../runtime/telemetry/telemetry.ts';
+import { flush, record } from '../../runtime/telemetry/telemetry.ts';
+import { accountEvents } from '../../runtime/db/telemetry.ts';
 import { playing, playingOf, sourceOfStateId } from '../../runtime/characters/play.ts';
-import { findByStateId } from '../../runtime/db/characters.ts';
+import { findByStateId, listCharacters } from '../../runtime/db/characters.ts';
 import {
   moduleInsert,
   moduleMigrate,
@@ -97,6 +99,7 @@ const failed = (resource: string, name: string) =>
 const correlation = (given: CorrelationId | undefined): CorrelationId =>
   given && ULID_PATTERN.test(given) ? given : (kernel.newId() as CorrelationId);
 
+const ACTIVITY_PAGE = 50;
 const MODULE_BLOCKED = /^(mint|sink)\.|^reversal$/;
 
 /** Config editing for a player: only openv-control-plane may ask, and the player's own permissions apply. */
@@ -117,9 +120,9 @@ async function rbacReader(resource: string, source: number): Promise<Result<Acto
 
 /** A server id (while online) or `account:<id>`, as the console's `role` / `perm` commands take. */
 function accountOf(target: string): number | null {
-  const account = /^account:(d{1,18})$/.exec(target);
+  const account = /^account:(\d{1,18})$/.exec(target);
   if (account) return Number(account[1]);
-  if (!/^d{1,10}$/.test(target)) return null;
+  if (!/^\d{1,10}$/.test(target)) return null;
   return kernel.sessions.bySourceId(Number(target))?.account.id ?? null;
 }
 
@@ -247,6 +250,38 @@ export const serverApi: WithResource<KernelServerExports> = {
       : actor;
   },
 
+  async telemetryOfAccount(resource, source, query) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return err('forbidden');
+    if (!(await check(actor.value, CONTROL_PLANE_PERMISSIONS.activityRead.node)).allowed)
+      return err('forbidden');
+    const accountId = Number(query.accountId);
+    if (!Number.isSafeInteger(accountId) || accountId <= 0) return ok({ events: [], more: false });
+    const characters = await listCharacters(kernel.db, accountId, true);
+    if (!characters.ok) return characters;
+    await flush();
+    const events = await accountEvents(kernel.db, {
+      principals: [`account:${accountId}`, ...characters.value.map((c) => `character:${c.id}`)],
+      accountId,
+      before: query.before === null ? null : Number(query.before),
+      stream: query.stream,
+      limit: ACTIVITY_PAGE + 1,
+    });
+    if (!events.ok) return events;
+    return ok({
+      events: events.value.slice(0, ACTIVITY_PAGE).map((e) => ({
+        id: e.id,
+        stream: e.stream as ActivityEvent['stream'],
+        name: e.name,
+        correlationId: e.correlationId,
+        actor: e.actor,
+        subject: e.subject,
+        data: e.data && e.data.length > 2000 ? `${e.data.slice(0, 2000)}…` : e.data,
+        at: e.createdAt,
+      })),
+      more: events.value.length > ACTIVITY_PAGE,
+    });
+  },
   async rbacRoles(resource, source) {
     const actor = await rbacReader(resource, source);
     if (!actor.ok) return actor;
@@ -406,6 +441,23 @@ export const serverApi: WithResource<KernelServerExports> = {
     if (!found.value) return ok(null);
     const { deletedAt: _deleted, ...character } = found.value;
     return ok(character);
+  },
+  async charactersOfAccount(_resource, accountId) {
+    if (!Number.isSafeInteger(accountId) || accountId <= 0) return ok([]);
+    const list = await listCharacters(kernel.db, accountId, true);
+    if (!list.ok) return list;
+    return ok(
+      list.value.map((c) => ({
+        id: c.id,
+        stateId: c.stateId,
+        firstName: c.firstName,
+        lastName: c.lastName,
+        dob: c.dob,
+        gender: c.gender,
+        lastPlayedAt: c.lastPlayedAt,
+        deletedAt: c.deletedAt,
+      })),
+    );
   },
   dbMigrate: (resource) => moduleMigrate(resource),
   dbQuery: (resource, sql, params, correlationId) => moduleQuery(resource, sql, params, correlationId),

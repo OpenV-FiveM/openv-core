@@ -95,3 +95,73 @@ export async function recentEvents(
     })),
   );
 }
+
+export interface AccountEventQuery {
+  /** `account:<id>` and each of its `character:<id>`: matched as actor, and as subject outside the ledger stream. */
+  principals: string[];
+  accountId: number;
+  before: number | null;
+  stream: string | null;
+  limit: number;
+}
+
+/**
+ * Events an account caused or that happened to it or its characters, plus everything in its sessions; newest first.
+ * Ledger subjects are left out because ledger accounts also use `account:<id>`.
+ */
+export async function accountEvents(
+  db: DbAdapter,
+  q: AccountEventQuery,
+): Promise<Result<StoredEvent[], DbFailure>> {
+  const cols = 'id, stream, name, correlation_id, actor, subject, data, created_at';
+  const marks = q.principals.map(() => '?').join(', ');
+  const tail = (q.before === null ? '' : ' AND id < ?') + (q.stream === null ? '' : ' AND stream = ?');
+  const tailParams = [...(q.before === null ? [] : [q.before]), ...(q.stream === null ? [] : [q.stream])];
+  const part = (where: string) =>
+    '(SELECT ' + cols + ' FROM ov_telemetry_events WHERE ' + where + tail + ' ORDER BY id DESC LIMIT ?)';
+  const rows = await db.query<{
+    id: number;
+    stream: string;
+    name: string;
+    correlation_id: string;
+    actor: string | null;
+    subject: string | null;
+    data: string | null;
+    created_at: unknown;
+  }>(
+    'SELECT ' +
+      cols +
+      ' FROM (' +
+      part('actor IN (' + marks + ')') +
+      ' UNION ' +
+      part('subject IN (' + marks + ") AND stream <> 'ledger'") +
+      ' UNION ' +
+      part('session_id IN (SELECT id FROM ov_sessions WHERE account_id = ?)') +
+      ') e ORDER BY id DESC LIMIT ?',
+    [
+      ...q.principals,
+      ...tailParams,
+      q.limit,
+      ...q.principals,
+      ...tailParams,
+      q.limit,
+      q.accountId,
+      ...tailParams,
+      q.limit,
+      q.limit,
+    ],
+  );
+  if (!rows.ok) return rows;
+  return ok(
+    rows.value.map((r) => ({
+      id: Number(r.id),
+      stream: r.stream,
+      name: r.name,
+      correlationId: r.correlation_id,
+      actor: r.actor,
+      subject: r.subject,
+      data: r.data,
+      createdAt: parseSqlTime(r.created_at) ?? 0,
+    })),
+  );
+}

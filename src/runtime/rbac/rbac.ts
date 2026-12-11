@@ -19,7 +19,6 @@ import {
   deleteOverrideById,
   expiredOverrides,
   insertMember,
-  loadRoles,
   overridesOfAccount,
   rolesOfAccount,
   upsertOverride,
@@ -51,15 +50,9 @@ const maxCriticalOverrideMs =
     GetConvarInt(RBAC_CONVARS.maxCriticalOverrideHours.name, RBAC_CONVARS.maxCriticalOverrideHours.default),
   ) * 3_600_000;
 
-export async function loadRbac(): Promise<boolean> {
-  const loaded = await loadRoles(kernel.db);
-  if (!loaded.ok) {
-    log.error('could not load roles', { reason: loaded.reason });
-    return false;
-  }
-  roles = loaded.value;
-  subjects.clear();
-  return true;
+/** The enabled roles from the `rbac.roles` config records (runtime/rbac/roleRecords.ts). */
+export function setRoles(next: Map<string, Role>): void {
+  roles = next;
 }
 
 export const roleList = (): Role[] => [...roles.values()];
@@ -94,6 +87,12 @@ export async function check(actor: Actor, node: string): Promise<PermissionDecis
   const subject = await subjectOf(actor);
   if (!subject.ok) return { allowed: false, source: 'default_deny', matched: null };
   return checkPermission(subject.value, node, kernel.now());
+}
+
+/** Whether the actor holds the whole pattern (an allow covers it and no deny reaches into it). */
+export async function holds(actor: Actor, pattern: string): Promise<boolean> {
+  const subject = await subjectOf(actor);
+  return subject.ok && holdsPattern(subject.value, pattern, kernel.now());
 }
 
 export async function describeAccount(accountId: number) {
