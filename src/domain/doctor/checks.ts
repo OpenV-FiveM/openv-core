@@ -221,6 +221,25 @@ export function checkTelemetry(status: TelemetryStatus): DoctorCheck {
   };
 }
 
+export function checkRealtime(status: { state: string; url: string; lastError: string | null }): DoctorCheck {
+  const base = { id: 'realtime.link', area: 'realtime' };
+  if (status.state === 'off') return { ...base, status: 'PASS', message: 'off (optional)' };
+  if (status.state === 'connected') return { ...base, status: 'PASS', message: `connected to ${status.url}` };
+  if (status.state === 'unsupported')
+    return {
+      ...base,
+      status: 'WARN',
+      message: 'this FXServer has no WebSocket client',
+      fix: 'update FXServer, or remove openv_realtime_url to switch live updates off',
+    };
+  return {
+    ...base,
+    status: 'WARN',
+    message: `can't reach ${status.url}${status.lastError ? ` (${status.lastError})` : ''}`,
+    fix: 'start the sidecar (pnpm realtime) and check openv_realtime_url and openv_realtime_secret match it',
+  };
+}
+
 export function checkDiscord(status: {
   production: boolean;
   channels: readonly string[];

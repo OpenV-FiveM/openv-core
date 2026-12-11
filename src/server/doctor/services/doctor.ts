@@ -4,6 +4,7 @@ import {
   buildReport,
   checkAdapter,
   checkDiscord,
+  checkRealtime,
   checkLedger,
   checkRbac,
   checkConfig,
@@ -21,6 +22,7 @@ import { namespaceSummary } from '../../../runtime/config/config.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { discordStatus } from '../../../runtime/telemetry/discord.ts';
 import { telemetryStatus } from '../../../runtime/telemetry/telemetry.ts';
+import { linkStatus } from '../../../runtime/realtime/link.ts';
 
 /** Runs every doctor check (docs/02-core-kernel-spec.md §9.1). More areas join as their subsystems land. */
 export async function runDoctor(): Promise<DoctorReport> {
@@ -76,7 +78,7 @@ export async function runDoctor(): Promise<DoctorReport> {
   }
 
   checks.push(checkSecurityConvars((name) => GetConvar(name, '')));
-  checks.push(checkTelemetry(telemetryStatus()), checkDiscord(discordStatus()));
+  checks.push(checkTelemetry(telemetryStatus()), checkDiscord(discordStatus()), checkRealtime(linkStatus()));
 
   return buildReport(checks, kernel.now());
 }

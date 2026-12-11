@@ -54,6 +54,14 @@ export interface RecordInput {
   data?: Record<string, unknown> | null;
 }
 
+const listeners = new Set<(event: TelemetryEvent) => void>();
+
+/** Hears every event as it is recorded (the realtime link). Returns the unsubscribe. */
+export function onRecord(listener: (event: TelemetryEvent) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 export function record(name: TelemetryEventName, input: RecordInput): void {
   const event: TelemetryEvent = {
     stream: TELEMETRY_EVENTS[name],
@@ -66,6 +74,13 @@ export function record(name: TelemetryEventName, input: RecordInput): void {
     at: kernel.now(),
   };
   events.push(event);
+  for (const listener of listeners) {
+    try {
+      listener(event);
+    } catch (error) {
+      console.error('telemetry: a listener failed', error);
+    }
+  }
   const channel = CHANNEL_OF[name];
   if (channel) {
     sendDiscord(channel, {
