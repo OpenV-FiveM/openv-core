@@ -6,6 +6,7 @@ import {
   CONTROL_PLANE_RESOURCE,
   CONTROL_PLANE_PERMISSIONS,
   KERNEL_PERMISSIONS,
+  CONFIG_SET_MAX,
   LEDGER_ACCOUNT_KIND_LABELS,
   UI_EVENTS,
   type LedgerTransactionId,
@@ -28,6 +29,7 @@ import {
   guardedRead,
   history,
   publish,
+  publishSet,
   publishedValues,
   recordState,
   registerModuleNamespace,
@@ -271,6 +273,18 @@ export const serverApi: WithResource<KernelServerExports> = {
     return actor.ok
       ? publish(actor.value, String(namespace), String(key), String(reason), correlationId as CorrelationId)
       : actor;
+  },
+  async configPublishSet(resource, source, records, reason, correlationId) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return actor;
+    if (!Array.isArray(records) || records.length > CONFIG_SET_MAX)
+      return err('invalid_key', 'too many entries');
+    return publishSet(
+      actor.value,
+      records.map((r) => ({ namespace: String(r?.namespace), key: String(r?.key) })),
+      String(reason),
+      correlationId as CorrelationId,
+    );
   },
   async configRollback(resource, source, namespace, key, version, reason, correlationId) {
     const actor = operator(resource, source);

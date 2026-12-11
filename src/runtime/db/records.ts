@@ -141,71 +141,93 @@ export async function saveDraft(
 }
 
 export type PublishOutcome = { published: ConfigRecord } | { missing: true };
+export type PublishRequest = Authored & { reason: string; fromVersion?: number; expectPayload: string };
 
 /**
- * Publishes the key's open draft (or, with `fromVersion`, a new copy of that version's payload) in one transaction:
- * the current published row becomes superseded. `expect` guards against a draft changed since it was validated.
+ * Publishes the key's open draft (or, with `fromVersion`, a new copy of that version's payload) inside `tx`: the
+ * current published row becomes superseded. `expectPayload` guards against a draft changed since it was validated.
  */
+async function publishIn(tx: Transaction, a: PublishRequest): Promise<PublishOutcome> {
+  const rows = await lockKey(tx, a.namespace, a.key);
+  const source =
+    a.fromVersion === undefined
+      ? rows.find((r) => r.status === 'draft')
+      : rows.find((r) => r.version === a.fromVersion && r.status !== 'draft');
+  if (!source || JSON.stringify(source.payload) !== a.expectPayload) return { missing: true };
+
+  await tx.query(
+    "UPDATE ov_config_records SET status = 'superseded' WHERE namespace = ? AND record_key = ? AND status = 'published'",
+    [a.namespace, a.key],
+  );
+  let version = source.version;
+  if (a.fromVersion === undefined) {
+    await tx.query(
+      "UPDATE ov_config_records SET status = 'published', reason = ?, published_at = ?, author = ?, correlation_id = ? WHERE namespace = ? AND record_key = ? AND version = ?",
+      [a.reason.slice(0, 255), sqlTime(a.now), a.author, a.correlationId, a.namespace, a.key, version],
+    );
+  } else {
+    version = nextVersion(rows.map((r) => r.version));
+    await tx.query(
+      'INSERT INTO ov_config_records (namespace, record_key, version, status, payload, schema_version, author, correlation_id, reason, created_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        a.namespace,
+        a.key,
+        version,
+        'published',
+        JSON.stringify(source.payload),
+        source.schemaVersion,
+        a.author,
+        a.correlationId,
+        a.reason.slice(0, 255),
+        sqlTime(a.now),
+        sqlTime(a.now),
+      ],
+    );
+  }
+  return {
+    published: {
+      ...source,
+      version,
+      status: 'published',
+      author: a.author,
+      correlationId: a.correlationId,
+      reason: a.reason,
+      publishedAt: a.now,
+    },
+  };
+}
+
 export async function publishRecord(
   db: DbAdapter,
-  a: Authored & { reason: string; fromVersion?: number; expectPayload: string },
+  a: PublishRequest,
 ): Promise<Result<PublishOutcome, DbFailure>> {
-  let outcome: PublishOutcome = { missing: true };
-  const done = await db.transaction(
-    'config: publish',
-    async (tx) => {
-      const rows = await lockKey(tx, a.namespace, a.key);
-      const source =
-        a.fromVersion === undefined
-          ? rows.find((r) => r.status === 'draft')
-          : rows.find((r) => r.version === a.fromVersion && r.status !== 'draft');
-      if (!source || JSON.stringify(source.payload) !== a.expectPayload) return false;
+  const set = await publishRecords(db, [a]);
+  return set.ok ? ok(set.value[0] ?? { missing: true }) : set;
+}
 
-      await tx.query(
-        "UPDATE ov_config_records SET status = 'superseded' WHERE namespace = ? AND record_key = ? AND status = 'published'",
-        [a.namespace, a.key],
-      );
-      let version = source.version;
-      if (a.fromVersion === undefined) {
-        await tx.query(
-          "UPDATE ov_config_records SET status = 'published', reason = ?, published_at = ?, author = ?, correlation_id = ? WHERE namespace = ? AND record_key = ? AND version = ?",
-          [a.reason.slice(0, 255), sqlTime(a.now), a.author, a.correlationId, a.namespace, a.key, version],
-        );
-      } else {
-        version = nextVersion(rows.map((r) => r.version));
-        await tx.query(
-          'INSERT INTO ov_config_records (namespace, record_key, version, status, payload, schema_version, author, correlation_id, reason, created_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            a.namespace,
-            a.key,
-            version,
-            'published',
-            JSON.stringify(source.payload),
-            source.schemaVersion,
-            a.author,
-            a.correlationId,
-            a.reason.slice(0, 255),
-            sqlTime(a.now),
-            sqlTime(a.now),
-          ],
-        );
+/** A change set: every request publishes in one transaction, or none does (a single `missing` rolls all back). */
+export async function publishRecords(
+  db: DbAdapter,
+  requests: PublishRequest[],
+): Promise<Result<PublishOutcome[], DbFailure>> {
+  let outcomes: PublishOutcome[] = [];
+  const done = await db.transaction(
+    requests.length === 1 ? 'config: publish' : 'config: publish set',
+    async (tx) => {
+      outcomes = [];
+      for (const a of requests) {
+        const outcome = await publishIn(tx, a);
+        if ('missing' in outcome) {
+          outcomes = requests.map(() => ({ missing: true }));
+          return false;
+        }
+        outcomes.push(outcome);
       }
-      outcome = {
-        published: {
-          ...source,
-          version,
-          status: 'published',
-          author: a.author,
-          correlationId: a.correlationId,
-          reason: a.reason,
-          publishedAt: a.now,
-        },
-      };
       return true;
     },
-    { correlationId: a.correlationId },
+    { correlationId: requests[0]!.correlationId },
   );
-  return done.ok ? ok(outcome) : done;
+  return done.ok ? ok(outcomes) : done;
 }
 
 export async function discardDraft(

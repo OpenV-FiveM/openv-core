@@ -19,7 +19,7 @@ import { diffValues, mergeDefaults, overlayOf } from '../../domain/config/record
 import {
   draftRecords,
   publishedRecords,
-  publishRecord,
+  publishRecords,
   recordHistory,
   saveDraft,
   discardDraft,
@@ -267,6 +267,107 @@ export async function history(
   return rows.ok ? ok(rows.value) : err(rows.reason);
 }
 
+interface Prepared {
+  entry: Entry;
+  key: string;
+  source: ConfigRecord;
+  value: unknown;
+  changes: ConfigChange[];
+  rolledBackFrom?: number;
+}
+
+const refOf = (p: Prepared) => `${p.entry.def.namespace}:${p.key}`;
+
+function prepare(
+  entry: Entry,
+  key: string,
+  source: ConfigRecord,
+  rolledBackFrom?: number,
+): Result<Prepared, ConfigFailure> {
+  if (source.schemaVersion !== entry.def.schemaVersion) {
+    return err('invalid_payload', `written for schema version ${source.schemaVersion}`);
+  }
+  const value = parse(entry, key, source.payload);
+  if (!value.ok) return value;
+  const changes = diffValues(entry.published.get(key)?.value ?? entry.def.defaults?.[key], value.value);
+  if (changes.length === 0 && entry.published.has(key)) return err('unchanged');
+  return ok({
+    entry,
+    key,
+    source,
+    value: value.value,
+    changes,
+    ...(rolledBackFrom === undefined ? {} : { rolledBackFrom }),
+  });
+}
+
+/** Cross-record checks, each record seeing the others of its set as already published. */
+async function setProblems(actor: Actor, set: Prepared[]): Promise<string[]> {
+  const problems: string[] = [];
+  for (const p of set) {
+    if (!p.entry.def.validate) continue;
+    const others = valuesOf(p.entry);
+    for (const q of set) if (q.entry === p.entry) others.set(q.key, q.value);
+    const found = await p.entry.def.validate(p.key, p.value, others, actor);
+    problems.push(...(set.length > 1 ? found.map((f) => `${refOf(p)}: ${f}`) : found));
+  }
+  return problems;
+}
+
+async function commit(
+  actor: Actor,
+  set: Prepared[],
+  reason: string,
+  correlationId: CorrelationId,
+): Promise<
+  Result<{ namespace: string; key: string; version: number; changes: ConfigChange[] }[], ConfigFailure>
+> {
+  const problems = await setProblems(actor, set);
+  if (problems.length > 0) return err('rejected', problems.join('; '));
+
+  const now = kernel.now();
+  const saved = await publishRecords(
+    kernel.db,
+    set.map((p) => ({
+      namespace: p.entry.def.namespace,
+      key: p.key,
+      author: principalOf(actor),
+      correlationId,
+      now,
+      reason,
+      expectPayload: JSON.stringify(p.source.payload),
+      ...(p.rolledBackFrom === undefined ? {} : { fromVersion: p.rolledBackFrom }),
+    })),
+  );
+  if (!saved.ok) return err(saved.reason);
+
+  const out: { namespace: string; key: string; version: number; changes: ConfigChange[] }[] = [];
+  for (const [i, p] of set.entries()) {
+    const outcome = saved.value[i];
+    if (!outcome || 'missing' in outcome) return err('conflict');
+    const namespace = p.entry.def.namespace;
+    const version = outcome.published.version;
+    p.entry.published.set(p.key, { version, value: p.value });
+    out.push({ namespace, key: p.key, version, changes: p.changes });
+    record('config:published', {
+      correlationId,
+      actor: principalOf(actor),
+      subject: refOf(p),
+      data: {
+        namespace,
+        key: p.key,
+        version,
+        reason,
+        changes: p.changes,
+        ...(p.rolledBackFrom === undefined ? {} : { rolledBackFrom: p.rolledBackFrom }),
+        ...(set.length > 1 ? { set: set.map(refOf) } : {}),
+      },
+    });
+  }
+  for (const entry of new Set(set.map((p) => p.entry))) applyNamespace(entry);
+  return ok(out);
+}
+
 async function publishFrom(
   actor: Actor,
   entry: Entry,
@@ -276,52 +377,42 @@ async function publishFrom(
   correlationId: CorrelationId,
   rolledBackFrom?: number,
 ): Promise<Result<{ version: number; changes: ConfigChange[] }, ConfigFailure>> {
-  const namespace = entry.def.namespace;
-  if (source.schemaVersion !== entry.def.schemaVersion) {
-    return err('invalid_payload', `written for schema version ${source.schemaVersion}`);
+  const prepared = prepare(entry, key, source, rolledBackFrom);
+  if (!prepared.ok) return prepared;
+  const done = await commit(actor, [prepared.value], reason, correlationId);
+  if (!done.ok) return done;
+  const [one] = done.value;
+  return ok({ version: one!.version, changes: one!.changes });
+}
+
+/** A change set (docs/03 §B.3): several open drafts published together in one transaction, or none of them. */
+export async function publishSet(
+  actor: Actor,
+  records: { namespace: string; key: string }[],
+  reason: string,
+  correlationId: CorrelationId,
+): Promise<
+  Result<{ namespace: string; key: string; version: number; changes: ConfigChange[] }[], ConfigFailure>
+> {
+  if (!reason.trim()) return err('reason_required');
+  const refs = new Set(records.map((r) => `${r.namespace}:${r.key}`));
+  if (records.length === 0 || refs.size !== records.length) return err('invalid_key', 'each entry once');
+  const set: Prepared[] = [];
+  for (const r of records) {
+    const allowed = await access(actor, r.namespace, r.key);
+    if (!allowed.ok) return allowed;
+    const draft = await currentDraft(r.namespace, r.key);
+    if (!draft.ok) return draft;
+    if (!draft.value) return err('no_draft', `${r.namespace}:${r.key}`);
+    const prepared = prepare(allowed.value, r.key, draft.value);
+    if (!prepared.ok)
+      return err(
+        prepared.reason,
+        `${r.namespace}:${r.key}${prepared.message ? `: ${prepared.message}` : ''}`,
+      );
+    set.push(prepared.value);
   }
-  const value = parse(entry, key, source.payload);
-  if (!value.ok) return value;
-  const before = entry.published.get(key)?.value ?? entry.def.defaults?.[key];
-  const changes = diffValues(before, value.value);
-  if (changes.length === 0 && entry.published.has(key)) return err('unchanged');
-
-  const others = valuesOf(entry);
-  others.set(key, value.value);
-  const problems = entry.def.validate ? await entry.def.validate(key, value.value, others, actor) : [];
-  if (problems.length > 0) return err('rejected', problems.join('; '));
-
-  const now = kernel.now();
-  const saved = await publishRecord(kernel.db, {
-    namespace: entry.def.namespace,
-    key,
-    author: principalOf(actor),
-    correlationId,
-    now,
-    reason,
-    expectPayload: JSON.stringify(source.payload),
-    ...(rolledBackFrom === undefined ? {} : { fromVersion: rolledBackFrom }),
-  });
-  if (!saved.ok) return err(saved.reason);
-  if ('missing' in saved.value) return err('conflict');
-
-  const version = saved.value.published.version;
-  entry.published.set(key, { version, value: value.value });
-  applyNamespace(entry);
-  record('config:published', {
-    correlationId,
-    actor: principalOf(actor),
-    subject: `${namespace}:${key}`,
-    data: {
-      namespace: entry.def.namespace,
-      key,
-      version,
-      reason,
-      changes,
-      ...(rolledBackFrom === undefined ? {} : { rolledBackFrom }),
-    },
-  });
-  return ok({ version, changes });
+  return commit(actor, set, reason, correlationId);
 }
 
 export async function publish(
