@@ -3,6 +3,7 @@ import type { Result } from '@openv/contracts';
 import { err, ok, sqlTime } from '@openv/shared';
 import { parseMigrationIndex, planMigrations, type MigrationFile } from '../../domain/migrations/plan.ts';
 import { normaliseSql, splitStatements } from '../../domain/migrations/sql.ts';
+import { foreignTables, tablesCreated } from '../../domain/db/ownership.ts';
 import type { Logger } from '../log.ts';
 import type { DbAdapter } from './adapter.ts';
 
@@ -18,7 +19,7 @@ const BOOTSTRAP = `
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`;
 
 export type MigrationOutcome =
-  | { ok: true; applied: number; pending: number; newlyApplied: string[] }
+  | { ok: true; applied: number; pending: number; newlyApplied: string[]; tables: string[] }
   | { ok: false; reason: string };
 
 const checksum = (sql: string) => createHash('sha256').update(normaliseSql(sql)).digest('hex');
@@ -41,13 +42,22 @@ export class MigrationRunner {
       : err(created.reason, created.message ?? 'could not create ov_schema_migrations');
   }
 
+  /** `ov_*` table → the resource whose migrations create it, from every resource migrated so far. */
+  owners(): Map<string, string> {
+    const owners = new Map<string, string>();
+    for (const [resource, outcome] of this.outcomes)
+      if (outcome.ok) for (const table of outcome.tables) owners.set(table, resource);
+    return owners;
+  }
+
   /** The last outcome per resource, for `doctor`. */
   results(): ReadonlyMap<string, MigrationOutcome> {
     return this.outcomes;
   }
 
-  migrate(resource: string): Promise<MigrationOutcome> {
-    const run = this.queue.then(() => this.apply(resource));
+  /** `strict`: refuse files that create or touch an `ov_*` table another resource owns (modules). */
+  migrate(resource: string, strict = false): Promise<MigrationOutcome> {
+    const run = this.queue.then(() => this.apply(resource, strict));
     this.queue = run;
     return run.then((outcome) => {
       this.outcomes.set(resource, outcome);
@@ -58,7 +68,7 @@ export class MigrationRunner {
     });
   }
 
-  private async apply(resource: string): Promise<MigrationOutcome> {
+  private async apply(resource: string, strict: boolean): Promise<MigrationOutcome> {
     const listed = parseMigrationIndex(LoadResourceFile(resource, 'migrations/index.json') ?? null);
     if (!listed.ok) return { ok: false, reason: listed.message ?? listed.reason };
 
@@ -67,6 +77,23 @@ export class MigrationRunner {
       const sql = LoadResourceFile(resource, `migrations/${name}`);
       if (sql === null || sql === undefined) return { ok: false, reason: `${name} is listed but missing` };
       files.push({ name, sql, checksum: checksum(sql) });
+    }
+
+    const tables = [...new Set(files.flatMap((f) => tablesCreated(f.sql)))];
+    if (strict) {
+      const owners = this.owners();
+      const own = new Set(tables);
+      for (const file of files)
+        for (const table of foreignTables(file.sql, own)) {
+          const owner = owners.get(table);
+          if (owner && owner !== resource)
+            return { ok: false, reason: `${file.name}: ${table} is owned by ${owner}` };
+        }
+      for (const table of tables) {
+        const owner = owners.get(table);
+        if (owner && owner !== resource)
+          return { ok: false, reason: `${table} is already created by ${owner}` };
+      }
     }
 
     const rows = await this.db.query<{ name: string; checksum: string }>(
@@ -96,6 +123,12 @@ export class MigrationRunner {
       newlyApplied.push(file.name);
     }
 
-    return { ok: true, applied: plan.value.appliedCount + newlyApplied.length, pending: 0, newlyApplied };
+    return {
+      ok: true,
+      applied: plan.value.appliedCount + newlyApplied.length,
+      pending: 0,
+      newlyApplied,
+      tables,
+    };
   }
 }

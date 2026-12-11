@@ -37,6 +37,15 @@ import {
 import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/spatial.ts';
 import { setState } from '../../runtime/state/guard.ts';
 import { record } from '../../runtime/telemetry/telemetry.ts';
+import {
+  moduleInsert,
+  moduleMigrate,
+  moduleQuery,
+  moduleScalar,
+  moduleSingle,
+  moduleTransaction,
+  moduleUpdate,
+} from '../../runtime/db/modules.ts';
 
 /** A kernel export with the calling resource added in front (docs/reference/sdk.md). */
 type WithResource<T> = {
@@ -198,4 +207,13 @@ export const serverApi: WithResource<KernelServerExports> = {
     const log = createLogger(`${resource}:${scope}`.slice(0, 64));
     (level === 'debug' ? log.info : log[level])(message, fields ?? undefined);
   },
+
+  dbMigrate: (resource) => moduleMigrate(resource),
+  dbQuery: (resource, sql, params, correlationId) => moduleQuery(resource, sql, params, correlationId),
+  dbSingle: (resource, sql, params, correlationId) => moduleSingle(resource, sql, params, correlationId),
+  dbScalar: (resource, sql, params, correlationId) => moduleScalar(resource, sql, params, correlationId),
+  dbInsert: (resource, sql, params, correlationId) => moduleInsert(resource, sql, params, correlationId),
+  dbUpdate: (resource, sql, params, correlationId) => moduleUpdate(resource, sql, params, correlationId),
+  dbTransaction: (resource, statements, correlationId) =>
+    moduleTransaction(resource, statements, correlationId),
 };
