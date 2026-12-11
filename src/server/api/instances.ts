@@ -1,10 +1,10 @@
-import { InstanceTracker } from '../../domain/teardown/instances.ts';
+import { InstanceTracker } from '@openv/shared';
 import { kernel } from '../../runtime/kernel.ts';
 import { createLogger } from '../../runtime/log.ts';
 
 const log = createLogger('teardown');
 
-/** Server-side SDK instances (see domain/teardown/instances.ts). */
+/** Server-side SDK instances (InstanceTracker, @openv/shared). */
 export const sdkInstances = new InstanceTracker();
 
 async function releasePrevious(resource: string): Promise<void> {

@@ -1,6 +1,5 @@
 import { KERNEL_CLIENT_EXPORTS, type HandlerOutcome, type KernelClientExports } from '@openv/contracts';
-import { err, ok } from '@openv/shared';
-import { InstanceTracker } from '../../domain/teardown/instances.ts';
+import { err, InstanceTracker, ok } from '@openv/shared';
 import { findEvent, findKeybind, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
 import {
   addKeybind,
