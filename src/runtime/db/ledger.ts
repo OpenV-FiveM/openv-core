@@ -9,9 +9,10 @@ import type {
   MinorUnits,
   PrincipalId,
   Result,
+  StatementLine,
   TransactionCategory,
 } from '@openv/contracts';
-import { ok, sqlTime } from '@openv/shared';
+import { ok, parseSqlTime, sqlTime } from '@openv/shared';
 import type { DbAdapter, Transaction } from './adapter.ts';
 
 // The ledger's SQL (docs/02-core-kernel-spec.md §3.3). Only SELECT results are relied on inside a transaction
@@ -286,4 +287,111 @@ export async function accountById(
     [id],
   );
   return row.ok ? ok(row.value ? toAccount(row.value) : null) : row;
+}
+
+/**
+ * Accounts newest first. `search`: digits match the account id, `kind:name` the owner, a bare word the kind. Only
+ * fixed SQL reaches the query.
+ */
+export async function exploreAccounts(
+  db: DbAdapter,
+  q: { search: string | null; before: number | null; limit: number },
+): Promise<Result<LedgerAccount[], DbFailure>> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (q.search !== null) {
+    if (/^\d+$/.test(q.search)) where.push('id = ?');
+    else if (q.search.includes(':')) where.push('owner = ?');
+    else where.push('kind = ?');
+    params.push(/^\d+$/.test(q.search) ? Number(q.search) : q.search);
+  }
+  if (q.before !== null) {
+    where.push('id < ?');
+    params.push(q.before);
+  }
+  const rows = await db.query<AccountRow>(
+    'SELECT ' +
+      ACCOUNT_COLUMNS +
+      ' FROM ov_ledger_accounts' +
+      (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+      ' ORDER BY id DESC LIMIT ?',
+    [...params, q.limit],
+  );
+  return rows.ok ? ok(rows.value.map(toAccount)) : rows;
+}
+
+/** An account's statement: its entries newest first (`before` an entry id), each with its transaction. */
+export async function statementOf(
+  db: DbAdapter,
+  q: { accountId: number; before: number | null; limit: number },
+): Promise<Result<StatementLine[], DbFailure>> {
+  const rows = await db.query<{
+    entry_id: number;
+    transaction_id: number;
+    delta: number;
+    balance_after: number;
+    category: string;
+    actor: string;
+    gross: number;
+    tax: number;
+    tax_rule_id: string | null;
+    reverses: number | null;
+    memo: string | null;
+    correlation_id: string;
+    created_at: unknown;
+    reversed_by: number | null;
+  }>(
+    'SELECT e.id AS entry_id, e.transaction_id, e.delta, e.balance_after, t.category, t.actor, t.gross, t.tax,' +
+      ' t.tax_rule_id, t.reverses, t.memo, t.correlation_id, t.created_at,' +
+      ' (SELECT r.id FROM ov_ledger_transactions r WHERE r.reverses = t.id) AS reversed_by' +
+      ' FROM ov_ledger_entries e JOIN ov_ledger_transactions t ON t.id = e.transaction_id' +
+      ' WHERE e.account_id = ?' +
+      (q.before === null ? '' : ' AND e.id < ?') +
+      ' ORDER BY e.id DESC LIMIT ?',
+    q.before === null ? [q.accountId, q.limit] : [q.accountId, q.before, q.limit],
+  );
+  if (!rows.ok) return rows;
+  const ids = [...new Set(rows.value.map((r) => Number(r.transaction_id)))];
+  const others = new Map<number, StatementLine['others']>();
+  if (ids.length > 0) {
+    const legs = await db.query<{
+      transaction_id: number;
+      account_id: number;
+      owner: string;
+      kind: string;
+      delta: number;
+    }>(
+      'SELECT e.transaction_id, e.account_id, a.owner, a.kind, e.delta FROM ov_ledger_entries e' +
+        ' JOIN ov_ledger_accounts a ON a.id = e.account_id' +
+        ' WHERE e.transaction_id IN (' +
+        placeholders(ids.length) +
+        ') AND e.account_id <> ? ORDER BY e.id',
+      [...ids, q.accountId],
+    );
+    if (!legs.ok) return legs;
+    for (const l of legs.value) {
+      const list = others.get(Number(l.transaction_id)) ?? [];
+      list.push({ accountId: Number(l.account_id), owner: l.owner, kind: l.kind, delta: Number(l.delta) });
+      others.set(Number(l.transaction_id), list);
+    }
+  }
+  return ok(
+    rows.value.map((r) => ({
+      entryId: Number(r.entry_id),
+      transactionId: Number(r.transaction_id),
+      category: r.category as TransactionCategory,
+      delta: Number(r.delta),
+      balanceAfter: Number(r.balance_after),
+      gross: Number(r.gross),
+      tax: Number(r.tax),
+      taxRuleId: r.tax_rule_id,
+      memo: r.memo,
+      actor: r.actor,
+      correlationId: r.correlation_id,
+      reverses: r.reverses === null ? null : Number(r.reverses),
+      reversedBy: r.reversed_by === null ? null : Number(r.reversed_by),
+      others: others.get(Number(r.transaction_id)) ?? [],
+      at: parseSqlTime(r.created_at) ?? 0,
+    })),
+  );
 }

@@ -6,6 +6,9 @@ import {
   CONTROL_PLANE_RESOURCE,
   CONTROL_PLANE_PERMISSIONS,
   KERNEL_PERMISSIONS,
+  LEDGER_ACCOUNT_KIND_LABELS,
+  UI_EVENTS,
+  type LedgerTransactionId,
   type ConfigFailure,
   type RbacFailure,
   type ActivityEvent,
@@ -17,7 +20,7 @@ import {
   type RpcContext,
   type SessionId,
 } from '@openv/contracts';
-import { err, ok } from '@openv/shared';
+import { err, formatMinorUnits, minorUnits, ok } from '@openv/shared';
 import {
   diffDraft,
   discard,
@@ -35,6 +38,7 @@ import { sdkHello } from './instances.ts';
 import { kernel } from '../../runtime/kernel.ts';
 import { createLogger } from '../../runtime/log.ts';
 import { listAccounts, openAccount, reverse, systemAccount, transfer } from '../../runtime/ledger/ledger.ts';
+import { accountById, exploreAccounts, statementOf } from '../../runtime/db/ledger.ts';
 import {
   check,
   describeAccount,
@@ -42,6 +46,7 @@ import {
   revoke,
   roleList,
   setRole,
+  principalOf,
   type Actor,
 } from '../../runtime/rbac/rbac.ts';
 import { findEvent, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
@@ -102,6 +107,24 @@ const correlation = (given: CorrelationId | undefined): CorrelationId =>
   given && ULID_PATTERN.test(given) ? given : (kernel.newId() as CorrelationId);
 
 const ACTIVITY_PAGE = 50;
+const MONEY_PAGE = 50;
+
+/** openv-control-plane asking for a player who holds `node`. */
+async function panelMay(resource: string, source: number, node: string): Promise<boolean> {
+  const actor = operator(resource, source);
+  return actor.ok && (await check(actor.value, node)).allowed;
+}
+
+/** A notification to whoever owns a ledger account, if they are online (`account:<id>` or the character in play). */
+function tellOwner(owner: string, message: string): void {
+  const [kind, id] = owner.split(':');
+  for (const s of kernel.sessions.list()) {
+    const theirs =
+      (kind === 'account' && String(s.account.id) === id) ||
+      (kind === 'character' && s.characterId !== null && String(s.characterId) === id);
+    if (theirs) emitClient(UI_EVENTS.notify, s.sessionId, { type: 'info', title: 'Money', message });
+  }
+}
 
 /** Up to a page of events for staff screens (details cut to 2 000 characters), and whether more exist. */
 function eventPage(stored: StoredEvent[]): { events: ActivityEvent[]; more: boolean } {
@@ -402,6 +425,89 @@ export const serverApi: WithResource<KernelServerExports> = {
     openAccount(owner, kind, resourcePrincipal(resource), kernel.newId() as CorrelationId),
 
   ledgerAccounts: (_resource, owner) => listAccounts(owner),
+  async ledgerExplore(resource, source, query) {
+    if (!(await panelMay(resource, source, CONTROL_PLANE_PERMISSIONS.moneyRead.node)))
+      return err('forbidden');
+    const accounts = await exploreAccounts(kernel.db, {
+      search: query.search,
+      before: query.before === null ? null : Number(query.before),
+      limit: MONEY_PAGE + 1,
+    });
+    if (!accounts.ok) return accounts;
+    return ok({ accounts: accounts.value.slice(0, MONEY_PAGE), more: accounts.value.length > MONEY_PAGE });
+  },
+  async ledgerStatement(resource, source, query) {
+    if (!(await panelMay(resource, source, CONTROL_PLANE_PERMISSIONS.moneyRead.node)))
+      return err('forbidden');
+    const account = await accountById(kernel.db, Number(query.accountId));
+    if (!account.ok) return account;
+    if (!account.value) return err('not_found');
+    const lines = await statementOf(kernel.db, {
+      accountId: account.value.id,
+      before: query.before === null ? null : Number(query.before),
+      limit: MONEY_PAGE + 1,
+    });
+    if (!lines.ok) return lines;
+    return ok({
+      account: account.value,
+      lines: lines.value.slice(0, MONEY_PAGE),
+      more: lines.value.length > MONEY_PAGE,
+    });
+  },
+  async ledgerAdjust(resource, source, request) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return err('forbidden');
+    if (!(await check(actor.value, CONTROL_PLANE_PERMISSIONS.moneyAdjust.node)).allowed)
+      return err('forbidden');
+    const account = await accountById(kernel.db, Number(request.accountId));
+    if (!account.ok) return account;
+    if (!account.value) return err('not_found');
+    const amount = Number(request.amount);
+    const change =
+      request.adjustment === 'set'
+        ? amount - account.value.balance
+        : request.adjustment === 'add'
+          ? amount
+          : -amount;
+    if (change === 0) return err('unchanged');
+    const system = await systemAccount(change > 0 ? 'system_mint' : 'system_sink');
+    if (system === null) return err('db_unavailable', 'a system account is missing (run doctor)');
+    const receipt = await transfer({
+      from: change > 0 ? system : account.value.id,
+      to: change > 0 ? account.value.id : system,
+      gross: minorUnits(Math.abs(change)),
+      category: change > 0 ? 'mint.admin' : 'sink.admin',
+      actor: principalOf(actor.value),
+      memo: request.reason,
+      idempotencyKey: kernel.newId(),
+      correlationId: kernel.newId() as CorrelationId,
+    });
+    if (!receipt.ok) return receipt;
+    const balance = receipt.value.entries.find((e) => e.account === account.value!.id)?.balanceAfter ?? 0;
+    tellOwner(
+      account.value.owner,
+      `Staff ${change > 0 ? 'added' : 'removed'} ${formatMinorUnits(minorUnits(Math.abs(change)))} ${change > 0 ? 'to' : 'from'} your ${LEDGER_ACCOUNT_KIND_LABELS[account.value.kind].toLowerCase()}. It now holds ${formatMinorUnits(minorUnits(balance))}.`,
+    );
+    return ok({ transactionId: receipt.value.transactionId, balance });
+  },
+  async ledgerUndo(resource, source, request) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return err('forbidden');
+    if (!(await check(actor.value, CONTROL_PLANE_PERMISSIONS.moneyUndo.node)).allowed)
+      return err('forbidden');
+    const receipt = await reverse({
+      transactionId: Number(request.transactionId) as LedgerTransactionId,
+      actor: principalOf(actor.value),
+      memo: request.reason,
+      idempotencyKey: kernel.newId(),
+      correlationId: kernel.newId() as CorrelationId,
+    });
+    if (!receipt.ok) return receipt;
+    return ok({
+      transactionId: receipt.value.transactionId,
+      balance: receipt.value.entries[0]?.balanceAfter ?? 0,
+    });
+  },
   async ledgerTreasuries(resource, source) {
     const actor = operator(resource, source);
     if (!actor.ok) return err('forbidden');
