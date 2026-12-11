@@ -10,7 +10,8 @@ import {
   type SessionId,
 } from '@openv/contracts';
 import { err, ok } from '@openv/shared';
-import { publishedValues } from '../../runtime/config/config.ts';
+import { publishedValues, registerModuleNamespace } from '../../runtime/config/config.ts';
+import { sdkHello } from './instances.ts';
 import { kernel } from '../../runtime/kernel.ts';
 import { createLogger } from '../../runtime/log.ts';
 import { listAccounts, openAccount, reverse, systemAccount, transfer } from '../../runtime/ledger/ledger.ts';
@@ -167,6 +168,9 @@ export const serverApi: WithResource<KernelServerExports> = {
     const values = publishedValues(namespace);
     return values.ok ? ok([...values.value]) : values;
   },
+
+  sdkHello: (resource, instance) => sdkHello(resource, instance),
+  configRegister: (resource, namespace, onChange) => registerModuleNamespace(resource, namespace, onChange),
 
   zonesOfPlayer: (_resource, source) => zonesOfPlayer(source),
   zonesContain: (_resource, source, id) => isPlayerInZone(source, id),

@@ -1,3 +1,4 @@
+import { sdkInstances } from '../../api/instances.ts';
 import type { Account, CorrelationId } from '@openv/contracts';
 import { withDeadline } from '../../../domain/db/deadline.ts';
 import { readPlayerIds } from '../../../domain/session/identifiers.ts';
@@ -108,6 +109,7 @@ onServerEvent('playerDropped', async (source, reason) => {
 
 onServerEvent('onResourceStop', async (resource) => {
   if (resource === SELF) return closeAllSessions();
+  if (!sdkInstances.stopped(resource)) return;
   const failures = await kernel.teardown.releaseResource(resource);
   for (const failure of failures) {
     log.error('teardown failed', {

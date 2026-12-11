@@ -276,7 +276,8 @@ export function registerRpc<D extends RpcDefinition>(
   resource = SELF,
 ): () => void {
   const existing = rpcs.get(def.name);
-  if (existing)
+  // The same resource registering again is a restart (its old instance is released right after).
+  if (existing && existing.resource !== resource)
     log.error('RPC handler replaced', { name: def.name, previous: existing.resource, next: resource });
   const entry: RpcEntry = { def, handler: handler as RpcHandler<RpcDefinition>, resource };
   rpcs.set(def.name, entry);

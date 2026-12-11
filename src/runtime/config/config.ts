@@ -1,6 +1,7 @@
 import {
   CONFIG_KEY_PATTERN,
   CONFIG_MAX_PAYLOAD_CHARS,
+  MODULE_CONFIG_NAMESPACES,
   type ConfigChange,
   type ConfigFailure,
   type ConfigRecord,
@@ -93,20 +94,61 @@ export async function loadConfig(): Promise<boolean> {
   }
   for (const row of rows.value) {
     const entry = namespaces.get(row.namespace);
-    if (!entry) continue;
-    const value = row.schemaVersion === entry.def.schemaVersion ? parse(entry, row.key, row.payload) : null;
-    if (value?.ok) entry.published.set(row.key, { version: row.version, value: value.value });
-    else {
-      entry.invalid++;
-      log.warn('skipped a published config record that does not match its schema', {
-        namespace: row.namespace,
-        key: row.key,
-        version: row.version,
-      });
-    }
+    if (entry) fill(entry, row);
   }
   for (const entry of namespaces.values()) applyNamespace(entry);
   return true;
+}
+
+function fill(
+  entry: Entry,
+  row: { namespace: string; key: string; version: number; schemaVersion: number; payload: unknown },
+): void {
+  const value = row.schemaVersion === entry.def.schemaVersion ? parse(entry, row.key, row.payload) : null;
+  if (value?.ok) entry.published.set(row.key, { version: row.version, value: value.value });
+  else {
+    entry.invalid++;
+    log.warn('skipped a published config record that does not match its schema', {
+      namespace: row.namespace,
+      key: row.key,
+      version: row.version,
+    });
+  }
+}
+
+/**
+ * A module registers a namespace declared in contracts (`MODULE_CONFIG_NAMESPACES`). Its published records load
+ * now; `onChange` gets every value after that and after each publish. It is unregistered when the module stops.
+ */
+export async function registerModuleNamespace(
+  resource: string,
+  name: string,
+  onChange: ((values: [string, unknown][]) => void) | null,
+): Promise<Result<true, ConfigFailure | 'not_owner'>> {
+  const def = MODULE_CONFIG_NAMESPACES.find((d) => d.namespace === name);
+  if (!def) return err('unknown_namespace');
+  if (def.owner !== resource) return err('not_owner');
+  const entry: Entry = {
+    def: {
+      namespace: def.namespace,
+      schema: def.schema,
+      schemaVersion: def.schemaVersion,
+      permission: def.permission.node,
+      ...(def.defaults ? { defaults: def.defaults } : {}),
+      apply: (values) => onChange?.([...values]),
+    },
+    published: new Map(),
+    invalid: 0,
+  };
+  const rows = await publishedRecords(kernel.db);
+  if (!rows.ok) return err(rows.reason);
+  for (const row of rows.value) if (row.namespace === name) fill(entry, row);
+  namespaces.set(name, entry);
+  applyNamespace(entry);
+  kernel.teardown.track({ resource }, `config: ${name}`, () => {
+    if (namespaces.get(name) === entry) namespaces.delete(name);
+  });
+  return ok(true);
 }
 
 export const namespaceSummary = () =>

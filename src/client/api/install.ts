@@ -1,5 +1,6 @@
 import { KERNEL_CLIENT_EXPORTS, type HandlerOutcome, type KernelClientExports } from '@openv/contracts';
 import { err, ok } from '@openv/shared';
+import { InstanceTracker } from '../../domain/teardown/instances.ts';
 import { findEvent, findKeybind, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
 import {
   addKeybind,
@@ -21,10 +22,16 @@ const owned = new Map<string, (() => void)[]>();
 const track = (resource: string, remove: () => void) =>
   owned.set(resource, [...(owned.get(resource) ?? []), remove]);
 
-on('onClientResourceStop', (resource: string) => {
+const instances = new InstanceTracker();
+
+function release(resource: string): void {
   for (const remove of owned.get(resource) ?? []) remove();
   owned.delete(resource);
   forgetResource(resource);
+}
+
+on('onClientResourceStop', (resource: string) => {
+  if (instances.stopped(resource)) release(resource);
 });
 
 const unwrap = async (resource: string, name: string, outcome: Promise<HandlerOutcome>) => {
@@ -34,6 +41,9 @@ const unwrap = async (resource: string, name: string, outcome: Promise<HandlerOu
 };
 
 const clientApi: WithResource<KernelClientExports> = {
+  sdkHello(resource, instance) {
+    if (instances.hello(resource, String(instance))) release(resource);
+  },
   async rpcCall(_resource, name, input) {
     const def = findRpc(name);
     if (!def) return { ok: false, error: 'no_handler' };
