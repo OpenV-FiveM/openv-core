@@ -152,6 +152,17 @@ export const serverApi: WithResource<KernelServerExports> = {
   rpcCompleteTimedAction: (_resource, sessionId, key) => completeTimedAction(sessionId as SessionId, key),
 
   diagnosticsDoctor: () => runDoctor(),
+  sessionsList: () =>
+    kernel.sessions.list().map((s) => ({
+      source: s.source,
+      sessionId: s.sessionId,
+      accountId: s.account.id,
+      name: s.account.name,
+      state: s.state,
+      startedAt: s.startedAt,
+      characterId: s.characterId,
+      correlationId: s.correlationId,
+    })),
 
   async configEditable(resource, source) {
     const actor = operator(resource, source);
