@@ -2,6 +2,7 @@ import type { Account, CorrelationId } from '@openv/contracts';
 import { withDeadline } from '../../../domain/db/deadline.ts';
 import { readPlayerIds } from '../../../domain/session/identifiers.ts';
 import { banCheck, NOT_WHITELISTED, whitelistAllows } from '../../../runtime/access/access.ts';
+import { queueJoined, rememberDisconnect, waitInQueue } from '../../../runtime/access/queue.ts';
 import { onServerEvent } from '../../../runtime/events.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { createLogger } from '../../../runtime/log.ts';
@@ -65,6 +66,7 @@ onServerEvent('playerConnecting', (tempSource, name, deferrals) => {
     }
     if (ids && !(await whitelistAllows(account.id, ids, name, correlationId)))
       return deferrals.done(NOT_WHITELISTED);
+    if (!(await waitInQueue(tempSource, account.id, name, deferrals))) return;
     pending.set(tempSource, { account, correlationId, at: kernel.now() });
     deferrals.done();
   })().catch((error: unknown) => {
@@ -74,6 +76,7 @@ onServerEvent('playerConnecting', (tempSource, name, deferrals) => {
 });
 
 onServerEvent('playerJoining', async (source, oldSource) => {
+  queueJoined(oldSource);
   const waiting = pending.get(oldSource);
   pending.delete(oldSource);
   if (!(await kernelReady())) return DropPlayer(String(source), Messages.starting);
@@ -99,6 +102,7 @@ function lastPosition(source: number): Position | null {
 onServerEvent('playerDropped', async (source, reason) => {
   const session = kernel.sessions.bySourceId(source);
   if (!session) return;
+  rememberDisconnect(session.account.id);
   await endSession(session.sessionId, 'dropped', reason, lastPosition(source));
 });
 

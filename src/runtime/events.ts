@@ -20,6 +20,8 @@ type ServerEventMap = {
   playerDropped: [source: number, reason: string];
   onResourceStop: [resource: string];
   entityRemoved: [entity: number];
+  /** txAdmin's scheduled restart warnings (30, 15, 10, 5, 4, 3, 2, 1 minutes before by default). */
+  'txAdmin:events:scheduledRestart': [secondsRemaining: number];
 };
 
 type Handler<A extends unknown[]> = (...args: A) => void | Promise<void>;
@@ -35,6 +37,9 @@ const MAP: { [K in keyof ServerEventMap]: (...raw: any[]) => ServerEventMap[K] }
   playerDropped: (reason: string) => [Number(source), String(reason)],
   onResourceStop: (resource: string) => [String(resource)],
   entityRemoved: (entity: number) => [Number(entity)],
+  'txAdmin:events:scheduledRestart': (event: { secondsRemaining?: unknown }) => [
+    Number(event?.secondsRemaining),
+  ],
 };
 
 const handlers = new Map<keyof ServerEventMap, Set<Handler<any>>>();
