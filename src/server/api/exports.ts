@@ -1,3 +1,4 @@
+import { runDoctor } from '../doctor/services/doctor.ts';
 import {
   resourcePrincipal,
   TELEMETRY_EVENTS,
@@ -126,6 +127,8 @@ export const serverApi: WithResource<KernelServerExports> = {
   rpcStartTimedAction: (_resource, sessionId, key, durationMs) =>
     startTimedAction(sessionId as SessionId, key, durationMs),
   rpcCompleteTimedAction: (_resource, sessionId, key) => completeTimedAction(sessionId as SessionId, key),
+
+  diagnosticsDoctor: () => runDoctor(),
 
   async permHas(_resource, source, node) {
     const session = kernel.sessions.bySourceId(source);
