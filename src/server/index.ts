@@ -18,5 +18,6 @@ import './routing/controllers/buckets.ts';
 import './hooks/controllers/lifecycle.ts';
 import './characters/controllers/characters.ts';
 import './characters/controllers/lifecycle.ts';
+import './access/controllers/bans.ts';
 import './api/install.ts';
 import './boot/controllers/boot.ts';

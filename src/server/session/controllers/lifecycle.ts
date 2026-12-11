@@ -1,5 +1,7 @@
 import type { Account, CorrelationId } from '@openv/contracts';
 import { withDeadline } from '../../../domain/db/deadline.ts';
+import { readPlayerIds } from '../../../domain/session/identifiers.ts';
+import { banCheck, NOT_WHITELISTED, whitelistAllows } from '../../../runtime/access/access.ts';
 import { onServerEvent } from '../../../runtime/events.ts';
 import { kernel } from '../../../runtime/kernel.ts';
 import { createLogger } from '../../../runtime/log.ts';
@@ -45,6 +47,13 @@ onServerEvent('playerConnecting', (tempSource, name, deferrals) => {
     deferrals.update(Messages.checking);
     if (!(await kernelReady())) return deferrals.done(Messages.starting);
 
+    const ids = readPlayerIds(getPlayerIdentifiers(tempSource), getPlayerTokens(tempSource));
+    if (ids) {
+      const banned = await banCheck(ids, name, correlationId);
+      if (banned === 'unavailable') return deferrals.done(Messages.failed);
+      if (banned !== null) return deferrals.done(banned);
+    }
+
     const account = await loadAccount(tempSource, name, correlationId);
     if (!account) {
       const hasLicense = getPlayerIdentifiers(tempSource).some((id) => id.startsWith('license:'));
@@ -54,6 +63,8 @@ onServerEvent('playerConnecting', (tempSource, name, deferrals) => {
       });
       return deferrals.done(hasLicense ? Messages.failed : Messages.noLicense);
     }
+    if (ids && !(await whitelistAllows(account.id, ids, name, correlationId)))
+      return deferrals.done(NOT_WHITELISTED);
     pending.set(tempSource, { account, correlationId, at: kernel.now() });
     deferrals.done();
   })().catch((error: unknown) => {
