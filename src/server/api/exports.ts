@@ -3,20 +3,35 @@ import {
   resourcePrincipal,
   TELEMETRY_EVENTS,
   ULID_PATTERN,
+  CONTROL_PLANE_RESOURCE,
+  type ConfigFailure,
   type CorrelationId,
   type HandlerContext,
   type HandlerOutcome,
   type KernelServerExports,
+  type Result,
   type RpcContext,
   type SessionId,
 } from '@openv/contracts';
 import { err, ok } from '@openv/shared';
-import { publishedValues, registerModuleNamespace } from '../../runtime/config/config.ts';
+import {
+  diffDraft,
+  discard,
+  editableNamespaces,
+  guardedRead,
+  history,
+  publish,
+  publishedValues,
+  recordState,
+  registerModuleNamespace,
+  rollback,
+  setDraft,
+} from '../../runtime/config/config.ts';
 import { sdkHello } from './instances.ts';
 import { kernel } from '../../runtime/kernel.ts';
 import { createLogger } from '../../runtime/log.ts';
 import { listAccounts, openAccount, reverse, systemAccount, transfer } from '../../runtime/ledger/ledger.ts';
-import { check } from '../../runtime/rbac/rbac.ts';
+import { check, type Actor } from '../../runtime/rbac/rbac.ts';
 import { findEvent, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
 import {
   callClient,
@@ -74,6 +89,14 @@ const correlation = (given: CorrelationId | undefined): CorrelationId =>
 
 const MODULE_BLOCKED = /^(mint|sink)\.|^reversal$/;
 
+/** Config editing for a player: only openv-control-plane may ask, and the player's own permissions apply. */
+function operator(resource: string, source: number): Result<Actor, ConfigFailure> {
+  if (resource !== CONTROL_PLANE_RESOURCE)
+    return err('forbidden', 'only openv-control-plane edits config for players');
+  const session = kernel.sessions.bySourceId(Number(source));
+  return session ? ok({ console: false, accountId: session.account.id }) : err('forbidden', 'no session');
+}
+
 export const serverApi: WithResource<KernelServerExports> = {
   rpcRegister(resource, name, handler) {
     const def = findRpc(name);
@@ -129,6 +152,60 @@ export const serverApi: WithResource<KernelServerExports> = {
   rpcCompleteTimedAction: (_resource, sessionId, key) => completeTimedAction(sessionId as SessionId, key),
 
   diagnosticsDoctor: () => runDoctor(),
+
+  async configEditable(resource, source) {
+    const actor = operator(resource, source);
+    return actor.ok ? editableNamespaces(actor.value) : actor;
+  },
+  async configState(resource, source, namespace, key) {
+    const actor = operator(resource, source);
+    return actor.ok ? recordState(actor.value, String(namespace), String(key)) : actor;
+  },
+  async configDraft(resource, source, namespace, key, patch, correlationId) {
+    const actor = operator(resource, source);
+    return actor.ok
+      ? setDraft(actor.value, String(namespace), String(key), patch, correlationId as CorrelationId, true)
+      : actor;
+  },
+  async configDiff(resource, source, namespace, key) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return actor;
+    return guardedRead(actor.value, String(namespace), String(key), () =>
+      diffDraft(String(namespace), String(key)),
+    );
+  },
+  async configHistory(resource, source, namespace, key) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return actor;
+    return guardedRead(actor.value, String(namespace), String(key), () =>
+      history(String(namespace), String(key)),
+    );
+  },
+  async configPublish(resource, source, namespace, key, reason, correlationId) {
+    const actor = operator(resource, source);
+    return actor.ok
+      ? publish(actor.value, String(namespace), String(key), String(reason), correlationId as CorrelationId)
+      : actor;
+  },
+  async configRollback(resource, source, namespace, key, version, reason, correlationId) {
+    const actor = operator(resource, source);
+    return actor.ok
+      ? rollback(
+          actor.value,
+          String(namespace),
+          String(key),
+          Number(version),
+          String(reason),
+          correlationId as CorrelationId,
+        )
+      : actor;
+  },
+  async configDiscard(resource, source, namespace, key, correlationId) {
+    const actor = operator(resource, source);
+    return actor.ok
+      ? discard(actor.value, String(namespace), String(key), correlationId as CorrelationId)
+      : actor;
+  },
 
   async permHas(_resource, source, node) {
     const session = kernel.sessions.bySourceId(source);

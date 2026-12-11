@@ -1,9 +1,13 @@
 import {
   CONFIG_KEY_PATTERN,
   CONFIG_MAX_PAYLOAD_CHARS,
+  KERNEL_CONFIG_INFO,
   MODULE_CONFIG_NAMESPACES,
   type ConfigChange,
+  type ConfigRecordState,
+  type EditableNamespace,
   type ConfigFailure,
+  type ConfigNamespaceInfo,
   type ConfigRecord,
   type CorrelationId,
   type Result,
@@ -38,6 +42,8 @@ export interface ConfigNamespace<T> {
   schemaVersion: number;
   /** Node needed to draft, publish, discard and roll back records in this namespace. */
   permission: string;
+  /** Plain names for the Control Plane; kernel namespaces use `KERNEL_CONFIG_INFO`. */
+  info?: ConfigNamespaceInfo;
   /** Seed defaults in code, by key. A record stores only what differs from its key's default. */
   defaults?: Readonly<Record<string, T>>;
   /** Cross-record checks run before publishing; return problems, empty when fine. */
@@ -135,6 +141,7 @@ export async function registerModuleNamespace(
       schemaVersion: def.schemaVersion,
       permission: def.permission.node,
       ...(def.defaults ? { defaults: def.defaults } : {}),
+      ...(def.info ? { info: def.info } : {}),
       apply: (values) => onChange?.([...values]),
     },
     published: new Map(),
@@ -185,7 +192,8 @@ async function currentDraft(
 
 /**
  * Edits the key's draft: the fields given replace those of the open draft (or else the published value, or else the
- * default). Arrays and scalars replace; objects merge.
+ * default). Arrays and scalars replace; objects merge. With `replace`, `patch` is the whole value (the Control Plane's
+ * forms), so optional fields it leaves out are removed.
  */
 export async function setDraft(
   actor: Actor,
@@ -193,6 +201,7 @@ export async function setDraft(
   key: string,
   patch: unknown,
   correlationId: CorrelationId,
+  replace = false,
 ): Promise<Result<{ version: number; changes: ConfigChange[] }, ConfigFailure>> {
   const allowed = await access(actor, namespace, key);
   if (!allowed.ok) return allowed;
@@ -204,7 +213,7 @@ export async function setDraft(
   const base = draft.value
     ? mergeDefaults(defaults, draft.value.payload)
     : (entry.published.get(key)?.value ?? defaults);
-  const next = mergeDefaults(base, patch);
+  const next = replace ? mergeDefaults(defaults, patch) : mergeDefaults(base, patch);
   const parsed = entry.def.schema.safeParse(next);
   if (!parsed.success) return err('invalid_payload', problemsOf(parsed.error).join('; '));
   const overlay = overlayOf(defaults, parsed.data) ?? {};
@@ -365,4 +374,70 @@ export async function discard(
     data: { namespace, key },
   });
   return ok(true);
+}
+
+function jsonSchemaOf(entry: Entry): unknown {
+  try {
+    return z.toJSONSchema(entry.def.schema, { unrepresentable: 'any' });
+  } catch {
+    return null;
+  }
+}
+
+/** The namespaces this actor may edit (holds the node of), with every key that has a default, a record or a draft. */
+export async function editableNamespaces(actor: Actor): Promise<Result<EditableNamespace[], ConfigFailure>> {
+  const out: EditableNamespace[] = [];
+  for (const entry of namespaces.values()) {
+    if (!(await check(actor, entry.def.permission)).allowed) continue;
+    const drafts = await draftRecords(kernel.db, entry.def.namespace);
+    if (!drafts.ok) return err(drafts.reason);
+    const keys = new Set([
+      ...Object.keys(entry.def.defaults ?? {}),
+      ...entry.published.keys(),
+      ...drafts.value.map((d) => d.key),
+    ]);
+    out.push({
+      namespace: entry.def.namespace,
+      info: entry.def.info ?? KERNEL_CONFIG_INFO[entry.def.namespace] ?? null,
+      jsonSchema: jsonSchemaOf(entry),
+      keys: [...keys].sort().map((key) => ({
+        key,
+        publishedVersion: entry.published.get(key)?.version ?? null,
+        hasDefault: entry.def.defaults?.[key] !== undefined,
+        draftVersion: drafts.value.find((d) => d.key === key)?.version ?? null,
+      })),
+    });
+  }
+  return ok(out.sort((a, b) => a.namespace.localeCompare(b.namespace)));
+}
+
+/** What is live for a key (published, else the default) and its open draft, merged with the default. */
+export async function recordState(
+  actor: Actor,
+  namespace: string,
+  key: string,
+): Promise<Result<ConfigRecordState, ConfigFailure>> {
+  const allowed = await access(actor, namespace, key);
+  if (!allowed.ok) return allowed;
+  const entry = allowed.value;
+  const draft = await currentDraft(namespace, key);
+  if (!draft.ok) return draft;
+  const defaults = entry.def.defaults?.[key];
+  return ok({
+    live: entry.published.get(key)?.value ?? defaults ?? null,
+    publishedVersion: entry.published.get(key)?.version ?? null,
+    draft: draft.value ? mergeDefaults(defaults, draft.value.payload) : null,
+    draftVersion: draft.value?.version ?? null,
+  });
+}
+
+/** `diffDraft` and `history` for a player: only in namespaces they may edit. */
+export async function guardedRead<T>(
+  actor: Actor,
+  namespace: string,
+  key: string,
+  read: () => Promise<Result<T, ConfigFailure>>,
+): Promise<Result<T, ConfigFailure>> {
+  const allowed = await access(actor, namespace, key);
+  return allowed.ok ? read() : allowed;
 }
