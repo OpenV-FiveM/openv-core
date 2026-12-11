@@ -4,7 +4,9 @@ import {
   TELEMETRY_EVENTS,
   ULID_PATTERN,
   CONTROL_PLANE_RESOURCE,
+  CONTROL_PLANE_PERMISSIONS,
   type ConfigFailure,
+  type RbacFailure,
   type CorrelationId,
   type HandlerContext,
   type HandlerOutcome,
@@ -31,7 +33,15 @@ import { sdkHello } from './instances.ts';
 import { kernel } from '../../runtime/kernel.ts';
 import { createLogger } from '../../runtime/log.ts';
 import { listAccounts, openAccount, reverse, systemAccount, transfer } from '../../runtime/ledger/ledger.ts';
-import { check, type Actor } from '../../runtime/rbac/rbac.ts';
+import {
+  check,
+  describeAccount,
+  grant,
+  revoke,
+  roleList,
+  setRole,
+  type Actor,
+} from '../../runtime/rbac/rbac.ts';
 import { findEvent, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
 import {
   callClient,
@@ -96,6 +106,25 @@ function operator(resource: string, source: number): Result<Actor, ConfigFailure
   const session = kernel.sessions.bySourceId(Number(source));
   return session ? ok({ console: false, accountId: session.account.id }) : err('forbidden', 'no session');
 }
+
+/** Roles for a player: openv-control-plane only, and the player must hold the Roles section's node. */
+async function rbacReader(resource: string, source: number): Promise<Result<Actor, RbacFailure>> {
+  const actor = operator(resource, source);
+  if (!actor.ok) return err('forbidden');
+  const decision = await check(actor.value, CONTROL_PLANE_PERMISSIONS.rolesRead.node);
+  return decision.allowed ? ok(actor.value) : err('forbidden');
+}
+
+/** A server id (while online) or `account:<id>`, as the console's `role` / `perm` commands take. */
+function accountOf(target: string): number | null {
+  const account = /^account:(d{1,18})$/.exec(target);
+  if (account) return Number(account[1]);
+  if (!/^d{1,10}$/.test(target)) return null;
+  return kernel.sessions.bySourceId(Number(target))?.account.id ?? null;
+}
+
+const onlineName = (accountId: number): string | null =>
+  kernel.sessions.list().find((s) => s.account.id === accountId)?.account.name ?? null;
 
 export const serverApi: WithResource<KernelServerExports> = {
   rpcRegister(resource, name, handler) {
@@ -216,6 +245,68 @@ export const serverApi: WithResource<KernelServerExports> = {
     return actor.ok
       ? discard(actor.value, String(namespace), String(key), correlationId as CorrelationId)
       : actor;
+  },
+
+  async rbacRoles(resource, source) {
+    const actor = await rbacReader(resource, source);
+    if (!actor.ok) return actor;
+    return ok(
+      roleList().map((r) => ({ name: r.name, label: r.label, parent: r.parent, grants: [...r.grants] })),
+    );
+  },
+  async rbacAccount(resource, source, target) {
+    const actor = await rbacReader(resource, source);
+    if (!actor.ok) return actor;
+    const accountId = accountOf(String(target));
+    if (accountId === null) return err('unknown_account');
+    const access = await describeAccount(accountId);
+    if (!access.ok) return access;
+    return ok({
+      accountId,
+      name: onlineName(accountId),
+      roles: access.value.roles,
+      overrides: access.value.overrides.map((o) => ({
+        pattern: o.pattern,
+        effect: o.effect,
+        expiresAt: o.expiresAt,
+        grantedBy: o.grantedBy,
+        reason: o.reason,
+      })),
+    });
+  },
+  async rbacExplain(resource, source, accountId, node) {
+    const actor = await rbacReader(resource, source);
+    if (!actor.ok) return actor;
+    return ok(await check({ console: false, accountId: Number(accountId) }, String(node)));
+  },
+  async rbacSetRole(resource, source, accountId, role, member, correlationId) {
+    const actor = await rbacReader(resource, source);
+    if (!actor.ok) return actor;
+    return setRole(actor.value, Number(accountId), String(role), member === true, correlation(correlationId));
+  },
+  async rbacGrant(resource, source, request, correlationId) {
+    const actor = await rbacReader(resource, source);
+    if (!actor.ok) return actor;
+    return grant({
+      actor: actor.value,
+      accountId: Number(request.accountId),
+      pattern: String(request.pattern),
+      effect: request.effect === 'deny' ? 'deny' : 'allow',
+      durationMs: request.durationMs === null ? null : Number(request.durationMs),
+      reason: String(request.reason),
+      correlationId: correlation(correlationId),
+    });
+  },
+  async rbacRevoke(resource, source, accountId, pattern, reason, correlationId) {
+    const actor = await rbacReader(resource, source);
+    if (!actor.ok) return actor;
+    return revoke(
+      actor.value,
+      Number(accountId),
+      String(pattern),
+      String(reason),
+      correlation(correlationId),
+    );
   },
 
   async permHas(_resource, source, node) {
