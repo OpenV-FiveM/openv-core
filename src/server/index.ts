@@ -15,6 +15,7 @@ import './rbac/controllers/commands.ts';
 import './config/controllers/commands.ts';
 import './spatial/controllers/zones.ts';
 import './realtime/controllers/tickets.ts';
+import './realtime/controllers/topics.ts';
 import './routing/controllers/buckets.ts';
 import './hooks/controllers/lifecycle.ts';
 import './characters/controllers/characters.ts';

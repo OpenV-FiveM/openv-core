@@ -12,6 +12,7 @@ import {
   type SessionId,
   type TelemetryEvent,
 } from '@openv/contracts';
+import type { z } from 'zod/mini';
 import { kernel } from '../kernel.ts';
 import { createLogger } from '../log.ts';
 import { check } from '../rbac/rbac.ts';
@@ -40,6 +41,17 @@ const interest = new Set<RealtimeTopic>();
 const viewers = new Map<SessionId, { accountId: AccountId; topics: RealtimeTopic[] }>();
 
 export const linkStatus = () => ({ state, url, lastError, viewers: viewers.size });
+
+/** Some screen receives this topic now (the sidecar's last `interest`). */
+export const wants = (topic: RealtimeTopic): boolean => state === 'connected' && interest.has(topic);
+
+/** Sends to every screen holding the topic. `data` must match the topic's schema in contracts. */
+export function publish<T extends RealtimeTopic>(
+  topic: T,
+  data: z.infer<(typeof REALTIME_TOPICS)[T]['schema']>,
+): void {
+  if (wants(topic)) send({ type: 'publish', topic, data });
+}
 
 function send(message: LinkToSidecar): boolean {
   if (state !== 'connected' || !socket) return false;
@@ -160,7 +172,7 @@ const unlisten = onRecord((event) => {
     send({ type: 'end', sessionId: event.sessionId });
   const roles = event.name === 'config:published' && event.subject?.startsWith('rbac.roles:');
   if (viewers.size > 0 && (event.name.startsWith('rbac:') || roles)) void refreshTopics();
-  if (interest.has('telemetry')) send({ type: 'publish', topic: 'telemetry', data: live(event) });
+  publish('telemetry', live(event));
 });
 
 if (state === 'connecting') connect();
