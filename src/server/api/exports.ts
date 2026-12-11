@@ -37,6 +37,8 @@ import {
 import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/spatial.ts';
 import { setState } from '../../runtime/state/guard.ts';
 import { record } from '../../runtime/telemetry/telemetry.ts';
+import { playing, playingOf, sourceOfStateId } from '../../runtime/characters/play.ts';
+import { findByStateId } from '../../runtime/db/characters.ts';
 import {
   moduleInsert,
   moduleMigrate,
@@ -208,6 +210,17 @@ export const serverApi: WithResource<KernelServerExports> = {
     (level === 'debug' ? log.info : log[level])(message, fields ?? undefined);
   },
 
+  charactersGet: (_resource, source) => playingOf(source),
+  charactersSourceOf: (_resource, stateId) => sourceOfStateId(stateId),
+  charactersOnline: () => playing(),
+  async charactersFind(_resource, stateId) {
+    if (!Number.isSafeInteger(stateId) || stateId <= 0) return ok(null);
+    const found = await findByStateId(kernel.db, stateId);
+    if (!found.ok) return found;
+    if (!found.value) return ok(null);
+    const { deletedAt: _deleted, ...character } = found.value;
+    return ok(character);
+  },
   dbMigrate: (resource) => moduleMigrate(resource),
   dbQuery: (resource, sql, params, correlationId) => moduleQuery(resource, sql, params, correlationId),
   dbSingle: (resource, sql, params, correlationId) => moduleSingle(resource, sql, params, correlationId),

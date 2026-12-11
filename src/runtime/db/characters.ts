@@ -147,3 +147,15 @@ export async function savePlayState(
 export async function markPlayed(db: DbAdapter, id: number, now: number): Promise<Result<number, DbFailure>> {
   return db.update('UPDATE ov_characters SET last_played_at = ? WHERE id = ?', [sqlTime(now), id]);
 }
+
+/** A live (not deleted) character by state id, or null. */
+export async function findByStateId(
+  db: DbAdapter,
+  stateId: number,
+): Promise<Result<StoredCharacter | null, DbFailure>> {
+  const row = await db.single<Row>(
+    'SELECT ' + COLUMNS + ' FROM ov_characters WHERE state_id = ? AND deleted_at IS NULL',
+    [stateId],
+  );
+  return row.ok ? ok(row.value ? toCharacter(row.value) : null) : row;
+}
