@@ -57,12 +57,12 @@ export function findAmbiguousTaxRules(rules: readonly TaxRule[]): [TaxRule, TaxR
 export function validateTaxRule(rule: TaxRule): string[] {
   const problems: string[] = [];
   if (!Number.isInteger(rule.rateBps) || rule.rateBps < 0 || rule.rateBps > 10_000)
-    problems.push('rateBps out of 0..10000');
+    problems.push('the tax rate must be between 0% and 100%');
   if (rule.minTax !== undefined && (!Number.isSafeInteger(rule.minTax) || rule.minTax < 0))
-    problems.push('minTax must be ≥ 0');
+    problems.push('the smallest tax can’t be below zero');
   if (rule.maxTax !== undefined && (!Number.isSafeInteger(rule.maxTax) || rule.maxTax < 0))
-    problems.push('maxTax must be ≥ 0');
+    problems.push('the largest tax can’t be below zero');
   if (rule.minTax !== undefined && rule.maxTax !== undefined && rule.minTax > rule.maxTax)
-    problems.push('minTax > maxTax');
+    problems.push('the smallest tax is bigger than the largest tax');
   return problems;
 }

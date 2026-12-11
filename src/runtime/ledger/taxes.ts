@@ -39,13 +39,14 @@ registerNamespace<TaxRulePayload>({
   async validate(key, value, published) {
     const problems = validateTaxRule(toRule(key, value));
     const treasury = await accountById(kernel.db, value.treasury);
-    if (!treasury.ok) problems.push(`could not read account ${value.treasury}: ${treasury.reason}`);
-    else if (treasury.value?.kind !== 'treasury')
-      problems.push(`account ${value.treasury} is not a treasury account`);
+    if (!treasury.ok) problems.push(`could not check the treasury (${treasury.reason})`);
+    else if (treasury.value?.kind !== 'treasury') problems.push('the account it pays into is not a treasury');
     const all = [...published].map(([id, p]) => toRule(id, p));
     for (const [a, b] of findAmbiguousTaxRules(all)) {
       if (a.id === key || b.id === key)
-        problems.push(`ties with rule ${a.id === key ? b.id : a.id} for the same payer and payee`);
+        problems.push(
+          `tax rule “${a.id === key ? b.id : a.id}” already covers the same payments, payer and receiver`,
+        );
     }
     return problems;
   },

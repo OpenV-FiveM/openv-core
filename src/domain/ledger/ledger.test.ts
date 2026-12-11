@@ -231,7 +231,7 @@ describe('tax rules', () => {
       findAmbiguousTaxRules([rule({ id: 'a' }), rule({ id: 'b' }), rule({ id: 'c', payerType: 'society' })]),
     ).toHaveLength(1);
     expect(validateTaxRule(rule({ minTax: minorUnits(5), maxTax: minorUnits(1) }))).toEqual([
-      'minTax > maxTax',
+      'the smallest tax is bigger than the largest tax',
     ]);
     expect(validateTaxRule(SALES_TAX)).toEqual([]);
   });

@@ -5,6 +5,7 @@ import {
   ULID_PATTERN,
   CONTROL_PLANE_RESOURCE,
   CONTROL_PLANE_PERMISSIONS,
+  KERNEL_PERMISSIONS,
   type ConfigFailure,
   type RbacFailure,
   type ActivityEvent,
@@ -66,6 +67,7 @@ import { isPlayerInZone, zonesAt, zonesOfPlayer } from '../../runtime/spatial/sp
 import { setState } from '../../runtime/state/guard.ts';
 import { flush, record } from '../../runtime/telemetry/telemetry.ts';
 import { accountEvents } from '../../runtime/db/telemetry.ts';
+import { accountsOfKind } from '../../runtime/db/ledger.ts';
 import { playing, playingOf, sourceOfStateId } from '../../runtime/characters/play.ts';
 import { findByStateId, listCharacters } from '../../runtime/db/characters.ts';
 import {
@@ -380,6 +382,14 @@ export const serverApi: WithResource<KernelServerExports> = {
     openAccount(owner, kind, resourcePrincipal(resource), kernel.newId() as CorrelationId),
 
   ledgerAccounts: (_resource, owner) => listAccounts(owner),
+  async ledgerTreasuries(resource, source) {
+    const actor = operator(resource, source);
+    if (!actor.ok) return err('forbidden');
+    if (!(await check(actor.value, KERNEL_PERMISSIONS.ledgerTaxesPublish.node)).allowed)
+      return err('forbidden');
+    const accounts = await accountsOfKind(kernel.db, 'treasury');
+    return accounts.ok ? ok(accounts.value.map((a) => ({ id: a.id, owner: a.owner }))) : accounts;
+  },
 
   configPublished(_resource, namespace) {
     const values = publishedValues(namespace);

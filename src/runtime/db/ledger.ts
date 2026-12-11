@@ -134,6 +134,17 @@ export async function accountsOf(db: DbAdapter, owner: string): Promise<Result<L
   return rows.ok ? ok(rows.value.map(toAccount)) : rows;
 }
 
+export async function accountsOfKind(
+  db: DbAdapter,
+  kind: LedgerAccountKind,
+): Promise<Result<LedgerAccount[], DbFailure>> {
+  const rows = await db.query<AccountRow>(
+    'SELECT ' + ACCOUNT_COLUMNS + ' FROM ov_ledger_accounts WHERE kind = ? ORDER BY id',
+    [kind],
+  );
+  return rows.ok ? ok(rows.value.map(toAccount)) : rows;
+}
+
 export async function findAccount(
   db: DbAdapter,
   owner: string,
