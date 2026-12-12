@@ -1,6 +1,7 @@
 import { KERNEL_CLIENT_EXPORTS, type HandlerOutcome, type KernelClientExports } from '@openv/contracts';
 import { err, InstanceTracker, ok } from '@openv/shared';
 import { findEvent, findKeybind, findRpc, knownMessage } from '../../domain/rpc/catalog.ts';
+import { onFocus, setFocus } from '../characters/focus.ts';
 import {
   addKeybind,
   disableKeybinds,
@@ -90,6 +91,10 @@ const clientApi: WithResource<KernelClientExports> = {
   keybindsDisable: (_resource, ids) => disableKeybinds(Array.isArray(ids) ? ids.map(String) : null),
   keybindsEnable: () => enableKeybinds(),
   keybindKey: (_resource, id) => keyOf(id),
+  characterFocus: (_resource, id) => setFocus(id),
+  characterOnFocus(resource, handler) {
+    if (typeof handler === 'function') track(resource, onFocus(handler));
+  },
 };
 
 const register = exports as unknown as (name: string, fn: (...args: unknown[]) => unknown) => void;

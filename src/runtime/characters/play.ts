@@ -156,7 +156,20 @@ export async function select(
   const spawnPoints = await spawnPointsFor(source, character, last, health);
   if (spawnPoints.length === 0) return err('unknown_spawn');
   active.set(source, { character, spawned: false, spawnPoints });
+  const session = kernel.sessions.bySourceId(source);
+  if (session) emitClient(CHARACTER_EVENTS.selected, session.sessionId, { id: character.id });
   return ok(spawnPoints);
+}
+
+/** Back to choosing a character; the scene is shown again. */
+export function deselect(source: number): Result<null, CharacterFailure> {
+  const entry = active.get(source);
+  if (!entry) return err('not_selected');
+  if (entry.spawned) return err('already_playing');
+  active.delete(source);
+  const session = kernel.sessions.bySourceId(source);
+  if (session) emitClient(CHARACTER_EVENTS.selecting, session.sessionId, null);
+  return ok(null);
 }
 
 export async function spawn(

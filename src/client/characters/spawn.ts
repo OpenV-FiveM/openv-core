@@ -1,5 +1,6 @@
 import { CHARACTER_EVENTS } from '@openv/contracts';
 import { registerEvent } from '../rpc/client.ts';
+import { setFocus } from './focus.ts';
 
 // Pattern: Framework-V `fv-core/src/client/characters/services/view.ts`. The server decides where and as what; this
 // only loads the model and hides the world loading behind a fade.
@@ -82,8 +83,14 @@ async function spawnAt(r: SpawnRequest): Promise<void> {
   DoScreenFadeIn(500);
 }
 
-registerEvent(CHARACTER_EVENTS.selecting, () => showSelection());
-registerEvent(CHARACTER_EVENTS.spawnAt, (request) => spawnAt(request));
+registerEvent(CHARACTER_EVENTS.selecting, () => {
+  setFocus(null);
+  return showSelection();
+});
+registerEvent(CHARACTER_EVENTS.spawnAt, (request) => {
+  setFocus(null);
+  return spawnAt(request);
+});
 
 // The server sends `selecting` as the player joins, possibly before this script ran; start hidden either way.
 void showSelection();

@@ -2,6 +2,7 @@ import { CHARACTER_RPCS, KERNEL_COMMANDS } from '@openv/contracts';
 import { err } from '@openv/shared';
 import { createOwn, deleteOwn, listOwn } from '../../../runtime/characters/characters.ts';
 import {
+  deselect,
   isActiveCharacter,
   logout,
   playing,
@@ -29,6 +30,7 @@ registerRpc(CHARACTER_RPCS.delete, ({ id }, ctx) =>
   isActiveCharacter(id) ? err('in_use') : deleteOwn(ctx.accountId, id, ctx.correlationId, ctx.sessionId),
 );
 registerRpc(CHARACTER_RPCS.select, ({ id }, ctx) => select(ctx.source, ctx.accountId, id));
+registerRpc(CHARACTER_RPCS.deselect, (_input, ctx) => deselect(ctx.source));
 registerRpc(CHARACTER_RPCS.spawn, ({ spawnPointId }, ctx) =>
   spawn(ctx.source, spawnPointId, ctx.correlationId),
 );
